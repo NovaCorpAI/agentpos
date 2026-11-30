@@ -65,7 +65,6 @@ otra orden en la plataforma, y queda un comprobante `order.held` con el segundo 
 2. Reembolsar ese segundo pago al comprador.
 3. El hash queda registrado: no puede pagar ningún otro carro.
 
-<<<<<<< HEAD
 ## BACKGROUND_JOB_FAILING (advertencia)
 
 Qué pasó: un trabajo en segundo plano falló tres veces seguidas. `details.job` dice cuál:
@@ -91,7 +90,6 @@ intento fallido, y otra vez si se abandona (`details.status = failed`).
 2. `agentpos feedback` muestra la cola; `agentpos feedback run` escribe lo pendiente.
 3. Si el registro lo rechazó (`REGISTRY_REJECTED`), no se reintenta: el agente ya no existe, o
    la llave de la tienda es la dueña de ese agente.
-=======
 ## Se perdió la llave de comprobantes
 
 Qué pasó: falta `<dataDir>/receipt-signer.json` (por ejemplo, se restauró solo la base en otra
@@ -135,7 +133,6 @@ pasa por el facilitador. Afecta a lo que lee la red directamente:
 1. Confirmar con `curl` que el RPC no responde.
 2. Cambiar `AGENTPOS_RPC_URL` a otro proveedor y reiniciar el sidecar.
 3. `agentpos feedback run` escribe lo que quedó pendiente.
->>>>>>> main
 
 ## PAYMENT_DECLINED (advertencia)
 
