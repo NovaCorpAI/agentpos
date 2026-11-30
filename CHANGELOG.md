@@ -28,6 +28,10 @@ All public packages share one version. Dates are the day the tag was pushed.
   agent with its own code instead of `SITE_UNREACHABLE`.
 - Receipts, fix: `verifyPaymentOnChain` confirms a payment in native XLM (Horizon reports it
   with an asset type and no code).
+- Mandate account, testnet only: `issueSession` now pays the storage rent of the session it
+  issues. That rent used to fall on the agent's first payment and put its network fee at or
+  above what the facilitator accepts (0.08 to 0.115 XLM against a ceiling near 0.1). A payment
+  now costs 0.010 XLM in fees.
 
 ## 0.1.7 (2026-11-26)
 
