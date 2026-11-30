@@ -2,7 +2,7 @@
 
 All public packages share one version. Dates are the day the tag was pushed.
 
-## Unreleased
+## 0.1.10 (2026-11-30)
 
 - Mandate account, testnet only: `keep-alive` pays the rent of the three contracts so the
   network does not archive them.

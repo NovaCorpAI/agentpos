@@ -1,6 +1,6 @@
 {
   "name": "@agentpos/stellar8004",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Agent identity and reputation on Stellar 8004 for x402 sellers: check that a buying agent is registered before quoting, write feedback tied to a signed receipt after each settled order, and verify that link from the network.",
   "license": "Apache-2.0",
   "homepage": "https://agentposhq.com",
