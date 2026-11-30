@@ -474,19 +474,56 @@ program
 
 program
   .command("log")
-  .description("Spending log")
-  .action(() => {
+  .description("Spending log. `log void <id>` clears an unresolved payment that did not go through")
+  .argument("[action]", "void")
+  .argument("[reservation]", "id of the unresolved payment, as the log prints it")
+  .action((action?: string, reservation?: string) => {
     const name = program.opts<{ profile: string }>().profile;
-    const entries = SpendingLog.forProfile(name).entries();
+    const log = SpendingLog.forProfile(name);
+    if (action !== undefined) {
+      if (action !== "void" || !reservation) {
+        return die(
+          new AgentPOSError("CONFIG_INVALID", "Usage: agentpos-buyer log void <reservation id>", {
+            hint: "Run `agentpos-buyer log` to see the unresolved payments and their ids.",
+          }),
+        );
+      }
+      const pending = log.unresolved().find((e) => e.reservationId === reservation);
+      if (!pending) {
+        return die(
+          new AgentPOSError("CONFIG_INVALID", `No unresolved payment '${reservation}'`, {
+            hint: "Run `agentpos-buyer log` to see the unresolved payments and their ids.",
+          }),
+        );
+      }
+      log.release(reservation, "voided by the human after checking the wallet");
+      return console.log(
+        pc.green(
+          `voided: ${formatUsdc(BigInt(pending.amountMinor) as never)} no longer counts against the limit`,
+        ),
+      );
+    }
+    const entries = log.entries();
     if (entries.length === 0) return console.log("no payments yet");
     let total = 0n;
     for (const e of entries) {
       total += BigInt(e.amountMinor);
       console.log(
-        `${e.ts}  ${formatUsdc(BigInt(e.amountMinor) as never).padStart(10)} ${e.asset}  ${e.site}  ${e.summary}  tx=${e.txHash}`,
+        e.state === "unresolved"
+          ? pc.yellow(
+              `${e.ts}  ${formatUsdc(BigInt(e.amountMinor) as never).padStart(10)}  ${e.site}  ${e.summary}  UNRESOLVED id=${e.reservationId}`,
+            )
+          : `${e.ts}  ${formatUsdc(BigInt(e.amountMinor) as never).padStart(10)} ${e.asset}  ${e.site}  ${e.summary}  tx=${e.txHash}`,
       );
     }
     console.log(pc.bold(`total ${formatUsdc(total as never)}`));
+    if (entries.some((e) => e.state === "unresolved")) {
+      console.log(
+        pc.yellow(
+          "UNRESOLVED: a signed payment left this machine and the store never confirmed it. It counts against the limit. Check the wallet: if the money did not move, run `agentpos-buyer log void <id>`.",
+        ),
+      );
+    }
   });
 
 program

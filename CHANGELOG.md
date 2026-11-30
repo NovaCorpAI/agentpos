@@ -6,6 +6,19 @@ All public packages share one version. Dates are the day the tag was pushed.
 
 - Mandate account, testnet only: `keep-alive` pays the rent of the three contracts so the
   network does not archive them.
+- Buyer, fix: the period limit holds when the store misbehaves. The amount is written to the
+  spending log before the payment leaves and resolved afterwards. A signed payment the store
+  never confirmed stays counted, shown as `UNRESOLVED`, until the human runs
+  `agentpos-buyer log void <id>`. Before, a store that took the payment and answered with an
+  error left nothing in the log, and the agent could keep buying past the limit.
+- Buyer, fix: two purchases at the same moment cannot both pass the period limit. The check
+  and the reservation happen under a lock file, across processes too.
+- Buyer, fix: the MCP server is bound to the profile it was started with. A tool call could
+  name any profile on the machine, and with it another mandate and another key. A mandate
+  edited on disk now applies to the next purchase without a restart.
+- Buyer, fix: a human approval counts only for the site and the total the person saw. Profile
+  names and cart ids are validated before they reach a file name.
+- Buyer: the cart read and the paid checkout have time limits (20 and 120 seconds).
 - WooCommerce, fix: one payment, one order. Before creating an order the connector looks for
   the one an earlier attempt may have created (by transaction id, or by the AgentPOS order id
   in its meta), so a create that timed out or whose answer was lost is not repeated. Requests

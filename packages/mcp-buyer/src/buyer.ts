@@ -50,7 +50,14 @@ import type {
   MarketOffer,
   MarketStoreReport,
 } from "./market.js";
-import { clearApproval, getApproval, recordDecline, requestApproval } from "./profile.js";
+import {
+  approvalCovers,
+  assertCartId,
+  clearApproval,
+  getApproval,
+  recordDecline,
+  requestApproval,
+} from "./profile.js";
 import type { Profile } from "./profile.js";
 import { SiteClient, cartTotalMinor } from "./siteClient.js";
 import type { CatalogQuery, SiteCart, SiteFacets, SiteItem, SiteOrder } from "./siteClient.js";
@@ -96,7 +103,21 @@ export type PayFetchFactory = (
   signer: SignerProvider,
   limits: BuyerLimits,
   extensions: ReadonlyArray<BuyerNetworkExtension>,
+  /** The fetch the payment goes out through; the buyer watches it to know what was sent. */
+  fetchImpl?: typeof globalThis.fetch,
 ) => typeof globalThis.fetch;
+
+/** How long the store gets to answer a cart read. */
+const CART_READ_TIMEOUT_MS = 20_000;
+/** How long the whole paid checkout may take, settlement included. */
+const PAYMENT_TIMEOUT_MS = 120_000;
+
+/** Carries a mandate refusal out of the spending log's lock. */
+class MandateRefusal extends Error {
+  constructor(readonly verdict: Exclude<ReturnType<typeof evaluateMandate>, { ok: true }>) {
+    super("mandate refused");
+  }
+}
 
 /**
  * Another network the buyer can pay on, brought by a rail package and bound to the buyer's own
@@ -563,6 +584,7 @@ export class BuyerService {
   }
 
   async buy(siteUrl: string, cartId: string): Promise<BuyResult> {
+    assertCartId(cartId);
     const client = this.site(siteUrl);
     const info = await client.info();
     // A facilitator already declined this cart somewhere (F3): only the human can send it to
@@ -611,7 +633,10 @@ export class BuyerService {
     }
     const cartRes = await this.fetchImpl(
       `${client.url}/agentpos/cart/${encodeURIComponent(cartId)}`,
-      { headers: { accept: "application/json" } },
+      {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(CART_READ_TIMEOUT_MS),
+      },
     );
     if (!cartRes.ok) {
       throw new AgentPOSError(
@@ -625,24 +650,48 @@ export class BuyerService {
     const cart = (await cartRes.json()) as SiteCart;
     const amount = cartTotalMinor(cart);
     const hasPhysical = cart.quote.lines.some((l) => l.physical);
-    const verdict = evaluateMandate(this.profile.mandate, {
-      amount,
-      siteHost: client.host,
-      hasPhysicalItems: hasPhysical,
-      spentInPeriod: this.spentInPeriod() as never,
-      humanApproved: Boolean(approval?.approvedAt),
+    const summary = cart.quote.lines.map((l) => `${l.quantity} x ${l.title}`).join(", ");
+    // An approval counts only for the site and the total the person saw.
+    const humanApproved = approvalCovers(approval, {
+      site: client.url,
+      amount: formatUsdc(amount),
     });
-    if (!verdict.ok) {
-      if (verdict.code === "CONFIRMATION_REQUIRED") {
+    // The limit is checked and the amount written down in one step, under the log's lock, so
+    // two purchases at once cannot both pass it. From here the amount counts as spent until
+    // the payment is known to have failed before anything was sent.
+    let reservationId: string;
+    try {
+      reservationId = this.spending.reserve(
+        {
+          profile: this.profile.name,
+          site: client.url,
+          cartId,
+          amountMinor: amount.toString(),
+          summary,
+        },
+        () => {
+          const verdict = evaluateMandate(this.profile.mandate, {
+            amount,
+            siteHost: client.host,
+            hasPhysicalItems: hasPhysical,
+            spentInPeriod: this.spentInPeriod() as never,
+            humanApproved,
+          });
+          if (!verdict.ok) throw new MandateRefusal(verdict);
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof MandateRefusal)) throw error;
+      if (error.verdict.code === "CONFIRMATION_REQUIRED") {
         requestApproval(this.profile.name, {
           cartId,
           site: client.url,
           amount: formatUsdc(amount),
-          summary: cart.quote.lines.map((l) => `${l.quantity} x ${l.title}`).join(", "),
+          summary,
           requestedAt: new Date().toISOString(),
         });
       }
-      throw toMandateError(verdict);
+      throw toMandateError(error.verdict);
     }
 
     // One ceiling, the cart total, on every payable network (converted exactly by each rail).
@@ -652,64 +701,96 @@ export class BuyerService {
       .map((n) => n(amount))
       .filter((ext) => allowed.includes(ext.network));
     const limits = { maxPerPayment: ownNetworkAllowed ? amount : usdcFromMinor(0n) };
-    const contractAccount = this.contractAccount();
-    const payFetch = contractAccount
-      ? createContractAccountBuyerFetch(this.core, contractAccount, limits, extensions)
-      : this.payFetchFactory(this.core, this.signer(), limits, extensions);
-    this.log(
-      `paying cart ${cartId} at ${client.url}: ${formatUsdc(amount)} ${this.core.checkoutAsset}`,
-    );
-    // Pay against the host we reached (the cart's absolute `checkout` uses the site's public URL,
-    // which may differ from how this buyer addresses it, e.g. behind proxies or in e2e).
-    const checkoutUrl = `${client.url}${client.basePath}/checkout?cart=${encodeURIComponent(cartId)}`;
-    const response = await payFetch(checkoutUrl, { method: "POST" });
-    const body = (await response.json().catch(() => ({}))) as {
-      orderId?: string;
-      error?: {
-        code?: string;
-        message?: string;
-        hint?: string;
-        retryable?: boolean;
-        details?: Record<string, unknown>;
-      };
+    // Whether a signed payment left this machine. Until one does, a failure proves nothing was
+    // charged. After one does, only the store's confirmation or a person can say.
+    let sentSigned = false;
+    const watching: typeof globalThis.fetch = (input, init) => {
+      const headers = new Headers(input instanceof Request ? input.headers : undefined);
+      new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
+      if (headers.has("payment-signature") || headers.has("x-payment")) sentSigned = true;
+      return this.fetchImpl(input, init);
     };
-    if (response.status !== 200 || !body.orderId) {
-      // The store names why the payment failed (F3); keep its code when it is one of ours.
-      const code = ERROR_CODES.find((k) => k === body.error?.code) ?? "PAYMENT_REJECTED";
-      const network =
-        typeof body.error?.details?.network === "string" ? body.error.details.network : undefined;
-      if (code === "PAYMENT_DECLINED" && network) {
-        recordDecline(
-          this.profile.name,
+
+    let paid: { orderId: string; receipt: SettlementReceipt };
+    try {
+      const contractAccount = this.contractAccount();
+      const payFetch = contractAccount
+        ? createContractAccountBuyerFetch(this.core, contractAccount, limits, extensions, watching)
+        : this.payFetchFactory(this.core, this.signer(), limits, extensions, watching);
+      this.log(
+        `paying cart ${cartId} at ${client.url}: ${formatUsdc(amount)} ${this.core.checkoutAsset}`,
+      );
+      // Pay against the host we reached (the cart's absolute `checkout` uses the site's public
+      // URL, which may differ from how this buyer addresses it, e.g. behind proxies or in e2e).
+      const checkoutUrl = `${client.url}${client.basePath}/checkout?cart=${encodeURIComponent(cartId)}`;
+      const response = await payFetch(checkoutUrl, {
+        method: "POST",
+        signal: AbortSignal.timeout(PAYMENT_TIMEOUT_MS),
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        orderId?: string;
+        error?: {
+          code?: string;
+          message?: string;
+          hint?: string;
+          retryable?: boolean;
+          details?: Record<string, unknown>;
+        };
+      };
+      if (response.status !== 200 || !body.orderId) {
+        // The store names why the payment failed (F3); keep its code when it is one of ours.
+        const code = ERROR_CODES.find((k) => k === body.error?.code) ?? "PAYMENT_REJECTED";
+        const network =
+          typeof body.error?.details?.network === "string" ? body.error.details.network : undefined;
+        if (code === "PAYMENT_DECLINED" && network) {
+          recordDecline(
+            this.profile.name,
+            {
+              cartId,
+              site: client.url,
+              amount: formatUsdc(amount),
+              summary,
+              requestedAt: new Date().toISOString(),
+            },
+            network,
+          );
+        }
+        throw new AgentPOSError(
+          code,
+          body.error?.message ?? `Checkout answered ${response.status}`,
           {
-            cartId,
-            site: client.url,
-            amount: formatUsdc(amount),
-            summary: cart.quote.lines.map((l) => `${l.quantity} x ${l.title}`).join(", "),
-            requestedAt: new Date().toISOString(),
+            hint: body.error?.hint ?? "The payment was not settled; nothing was charged.",
+            retryable: body.error?.retryable ?? false,
+            details: { ...body.error?.details, status: response.status, code: body.error?.code },
           },
-          network,
         );
       }
-      throw new AgentPOSError(code, body.error?.message ?? `Checkout answered ${response.status}`, {
-        hint: body.error?.hint ?? "The payment was not settled; nothing was charged.",
-        retryable: body.error?.retryable ?? false,
-        details: { ...body.error?.details, status: response.status, code: body.error?.code },
+      paid = { orderId: body.orderId, receipt: receiptFromResponse(response) };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (!sentSigned) {
+        // No signed payment left this machine, so nothing can have been charged.
+        this.spending.release(reservationId, reason);
+        throw error;
+      }
+      // A signed payment went out and the store did not confirm it. Whether money moved is not
+      // something this process can know, so the amount stays counted.
+      const known = error instanceof AgentPOSError ? error : undefined;
+      throw new AgentPOSError(known?.code ?? "PAYMENT_REJECTED", reason, {
+        hint: `A signed payment left this machine and the store did not confirm it. ${formatUsdc(amount)} ${this.core.checkoutAsset} stays counted against the period limit until the human checks the wallet. If nothing moved, they run \`agentpos-buyer log void ${reservationId}\`.`,
+        retryable: false,
+        details: { ...known?.details, reservationId, cartId, unresolved: true },
+        cause: error,
       });
     }
-    const receipt = receiptFromResponse(response);
-    this.spending.append({
-      ts: new Date().toISOString(),
-      profile: this.profile.name,
-      site: client.url,
-      cartId,
-      orderId: body.orderId,
+
+    const { orderId, receipt } = paid;
+    this.spending.settle(reservationId, {
+      orderId,
       txHash: receipt.txHash,
       network: receipt.network,
       asset:
         extensions.find((ext) => ext.network === receipt.network)?.asset ?? this.core.checkoutAsset,
-      amountMinor: amount.toString(),
-      summary: cart.quote.lines.map((l) => `${l.quantity} x ${l.title}`).join(", "),
     });
     if (!payable.includes(receipt.network)) {
       // Cannot happen through the x402 client (it holds no scheme for other networks); checked
@@ -720,8 +801,8 @@ export class BuyerService {
       });
     }
     clearApproval(this.profile.name, cartId);
-    const order = await client.waitForOrder(body.orderId);
-    return { orderId: body.orderId, cartId, site: client.url, receipt, order };
+    const order = await client.waitForOrder(orderId);
+    return { orderId, cartId, site: client.url, receipt, order };
   }
 
   spendingEntries(since?: Date) {
