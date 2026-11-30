@@ -133,6 +133,12 @@ export const siteConfigSchema = z.object({
       feedback: z.boolean().default(true),
     })
     .default({ enabled: false, feedback: true }),
+  /**
+   * Watches the wallet in `payTo` on the store's own network and reports money that arrived
+   * with no order behind it (a payment that settled while the store was down). Read-only. On
+   * by default; turn it off for a wallet that also receives payments unrelated to the store.
+   */
+  reconcile: z.object({ ownNetwork: z.boolean().default(true) }).default({ ownNetwork: true }),
   /** G1: per-minute limits. Agents burst, so allow a small burst on top of the sustained rate. */
   rateLimit: z
     .object({

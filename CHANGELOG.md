@@ -51,6 +51,11 @@ All public packages share one version. Dates are the day the tag was pushed.
 - CI: a merge to `main` no longer cancels the run of the merge before it, and the testnet jobs
   fail on `main` when the facilitator key is missing instead of ending green untested.
 - Store: `agentpos backup` copies the receipt signing key next to the database.
+- Store: a payment that settled on Stellar while the store died before recording it is now
+  noticed. The store reads from Horizon what the wallet in `payTo` received and raises
+  `PAYMENT_WITHOUT_ORDER` for money with no order behind it, as extra networks already did.
+  Where it stopped reading, and what is still unmatched, survive a restart.
+  `"reconcile": { "ownNetwork": false }` turns it off.
 
 ## 0.1.9 (2026-11-30)
 

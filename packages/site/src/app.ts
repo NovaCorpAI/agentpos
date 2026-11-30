@@ -92,6 +92,7 @@ import { TokenBucketLimiter, clientIp, rateLimit } from "./ratelimit.js";
 import { loadOrCreateReceiptSigner } from "./receipt-key.js";
 import { PaymentReconciler } from "./reconcile.js";
 import type { PaymentWatcher } from "./reconcile.js";
+import { canWatchOnHorizon, createStellarPaymentWatcher } from "./stellar-watcher.js";
 import { SiteStorage } from "./storage.js";
 
 /**
@@ -163,6 +164,11 @@ export interface AgentPOSDeps {
    * When absent the routes are not mounted at all (same pattern as the buyer-web signer bridge).
    */
   merchantApiToken?: string | undefined;
+  /**
+   * Reads what the merchant's wallet received on the store's own network. Built on Horizon
+   * when omitted and `site.reconcile.ownNetwork` is on; tests hand in a fake.
+   */
+  ownNetworkWatcher?: PaymentWatcher;
   /** Tests only: fetch used for facilitator health checks. */
   healthFetch?: typeof globalThis.fetch;
   /** Tests only: how long an extra network's facilitator check stays fresh (default 60 s). */
@@ -670,6 +676,22 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
   const watched = extraNetworks.flatMap((n) =>
     n.watcher ? [{ network: n.extension.network, watcher: n.watcher }] : [],
   );
+  // The store's own network. Extra networks bring their watcher; this one reads Horizon. It
+  // closes the gap a crash leaves: the facilitator settled, and the store died before it
+  // wrote the payment down. A wallet that is a contract cannot be listed on Horizon.
+  const ownWatcher =
+    deps.ownNetworkWatcher ??
+    (site.reconcile.ownNetwork && canWatchOnHorizon(site.payTo)
+      ? createStellarPaymentWatcher({
+          horizonUrl: core.horizonUrl,
+          account: site.payTo,
+          assetCode: core.checkoutAsset,
+          assetIssuer: core.usdcIssuer,
+          loadCursor: () => storage.getMeta(`reconcile.cursor.${core.caip2}`),
+          saveCursor: (cursor) => storage.setMeta(`reconcile.cursor.${core.caip2}`, cursor),
+        })
+      : undefined);
+  if (ownWatcher) watched.unshift({ network: core.caip2, watcher: ownWatcher });
   const reconciler =
     watched.length > 0
       ? new PaymentReconciler({
@@ -677,6 +699,10 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
           watchers: watched,
           logger,
           ...(deps.alert ? { alert: deps.alert } : {}),
+          state: {
+            load: () => storage.getMeta("reconcile.unresolved"),
+            save: (value) => storage.setMeta("reconcile.unresolved", value),
+          },
         })
       : undefined;
 
@@ -931,6 +957,7 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
     };
   };
 
+  const ownReconciliation = () => reconciler?.report().find((r) => r.network === core.caip2);
   app.get(`${base}/health`, async (c) => {
     const stuck = checkout.stuckOrders().length;
     const { facilitator, pool } = await facilitatorReport();
@@ -961,6 +988,8 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
             }
           : {}),
         orders: { stuck },
+        // Money that reached the wallet on the store's own network with no order behind it.
+        ...(ownReconciliation() ? { reconciliation: ownReconciliation() } : {}),
         // Feedback owed to the agent registry. It never makes the store unhealthy: an order
         // is complete without it. It is here so a growing number is seen.
         ...(agentFeedback

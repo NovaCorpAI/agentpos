@@ -144,9 +144,11 @@ orden, escala a `RETRY_LOOP_STALLED`.
 
 ## Dinero recibido sin orden: PAYMENT_WITHOUT_ORDER
 
-Solo en una tienda que también cobra en otra red (Arc, por ejemplo) cuyo riel trae un vigilante
-de pagos. Cada 5 minutos AgentPOS lee lo que tu billetera recibió en esa red y lo compara con los
-pagos que registró. Una transferencia que sigue sin orden después de 2 minutos levanta
+Cada 5 minutos AgentPOS lee lo que recibió tu billetera y lo compara con los pagos que registró:
+en Stellar, desde Horizon, y en cualquier otra red que la tienda acepte (Arc, por ejemplo) con el
+vigilante que trae su riel. Recuerda dónde quedó y lo que sigue sin calzar, así que un reinicio
+no se salta lo que llegó mientras la tienda estaba caída. Para apagarlo en una billetera que
+también recibe dinero ajeno a la tienda, usa `"reconcile": { "ownNetwork": false }`. Una transferencia que sigue sin orden después de 2 minutos levanta
 `PAYMENT_WITHOUT_ORDER` (crítica), una sola vez por transacción, con la red, el hash, quién pagó,
 el monto y `candidateOrders`: las órdenes que siguen esperando pago con el mismo total.
 
@@ -156,8 +158,9 @@ el monto y `candidateOrders`: las órdenes que siguen esperando pago con el mism
 3. Si no calza con ninguna orden, puede ser un ingreso ajeno a la tienda (una transferencia tuya,
    por ejemplo). Si vino de un comprador, reembólsalo. Una billetera dedicada solo a la tienda
    mantiene esta alerta útil.
-4. `/agentpos/health` muestra la cuenta en `networks[].reconciliation.paymentsWithoutOrder`, y
-   `error` cuando la última pasada no pudo leer la cadena.
+4. `/agentpos/health` muestra la cuenta en `reconciliation.paymentsWithoutOrder` para Stellar y
+   en `networks[].reconciliation` para las demás, y `error` cuando la última pasada no pudo
+   leer la cadena. Un pago ya avisado sale de la cuenta después de una semana.
 
 ## Un pago se liquidó y no se pudo registrar
 
