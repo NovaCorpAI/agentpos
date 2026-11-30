@@ -292,6 +292,67 @@ npx @agentpos/site agents register ./attestation.json
 npx @agentpos/site agents revoke GAGENT... -r "llave perdida"
 ```
 
+### Agentes con historial público (Stellar 8004)
+
+Stellar 8004 es un registro público de agentes en Stellar: un registro de identidad, donde el dueño
+de un agente lo inscribe una vez, y un registro de reputación, donde las tiendas a las que compró
+escriben feedback sobre él. Al activarlo, tu tienda lo lee antes de cotizar y escribe en él después
+de cobrar:
+
+```json
+{
+  "stellar8004": { "enabled": true },
+  "policy": {
+    "agentRegistry": {
+      "requireRegistered": true,
+      "minFeedbackCount": 3,
+      "minReputation": 80,
+      "trustedReviewers": ["GSTORE..."]
+    }
+  }
+}
+```
+
+| Regla | Qué hace |
+| --- | --- |
+| `requireRegistered` | Solo compran agentes registrados. Cualquier otro recibe `POLICY_AGENT_NOT_REGISTERED`. |
+| `minFeedbackCount` | El agente necesita al menos esta cantidad de registros de feedback. |
+| `minReputation` | El promedio del feedback del agente debe llegar a este valor. Las tiendas escriben 100 por una orden liquidada. |
+| `trustedReviewers` | El feedback de quién cuenta. Vacío significa todos los autores registrados. |
+
+Un agente declara su id del registro en el encabezado `x-agent-registry-id` de una solicitud
+firmada. Tu tienda le cree solo después de que la red confirma que la llave que firmó la solicitud
+controla a ese agente. Una llave que declara el agente de otro recibe `AGENT_REGISTRY_MISMATCH`. Si
+el registro no se puede leer y tus reglas dependen de él, el agente recibe
+`AGENT_REGISTRY_UNAVAILABLE` (503) y no se cobra nada; si tus reglas no dependen de él, la venta
+sigue.
+
+Nombra en `trustedReviewers` a las tiendas en las que confías antes de apoyarte en una regla de
+reputación. Contar a todos los autores permite que cualquiera suba el puntaje de un agente desde
+cuentas nuevas. Y una regla de reputación no la puede cumplir un agente al que nadie le ha vendido
+todavía, así que deja fuera a los agentes nuevos: ese es el intercambio que estás haciendo.
+
+**Feedback después de cada venta.** Cuando se liquida la orden de un agente registrado, tu tienda
+escribe un registro de feedback sobre ese agente: valor 100, el hash de la transacción del pago y
+el hash del comprobante que firmaste. Se firma con tu llave de comprobantes
+(`<dataDir>/receipt-signer.json`), así que la misma llave que firmó el comprobante responde por él
+en la red. Esa llave sigue sin guardar pagos, pero ahora paga una comisión de red por cada
+registro, así que **envíale un poco de XLM**. En testnet, el 2026-11-30, un registro costó entre
+0,07 y 0,16 XLM.
+
+```bash
+npx @agentpos/site feedback          # qué se escribió, qué está pendiente y la llave que hay que financiar
+npx @agentpos/site feedback run      # escribe ahora lo que está pendiente
+```
+
+Un registro por pago, siempre: un reintento primero le pregunta al registro si un intento anterior
+entró. El feedback que no se puede escribir se reintenta con pausas crecientes y nunca atrasa ni
+hace fallar una orden. Para leer el registro sin escribir en él, usa
+`"stellar8004": { "enabled": true, "feedback": false }`.
+
+Los registros son públicos y permanentes. Dicen que un agente te compró y pagó; no llevan el nombre
+del comprador, ni su dirección, ni el contenido de la orden.
+
 ## Rotar el token de la API del comercio
 
 `MERCHANT_API_TOKEN` es el token del dueño de la tienda para la API de solo lectura
@@ -356,6 +417,29 @@ Las dos primeras funcionan sin conexión y son totales. La tercera es la única 
 si Horizon no responde devuelve *desconocido*, nunca *inválido*. El formato está especificado para
 terceros en [`packages/receipts/SPEC.md`](../packages/receipts/SPEC.md) y
 [`specs/extensions/agent-commerce-receipts.md`](../specs/extensions/agent-commerce-receipts.md).
+
+**Un comando para cualquiera.** Un comprador, un auditor u otra tienda pueden revisar un
+comprobante sin tu base de datos, sin tu token y sin una cuenta:
+
+```bash
+npx @agentpos/site receipt verify https://shop.example/agentpos/orders/<orderId>/receipt
+npx @agentpos/site receipt verify ./receipt.json --offline
+```
+
+```text
+  OK   signature  1 receipt(s): each hashes to its stated hash and is signed by GBJDUWQN...RNWA
+  OK   chain      one receipt: nothing to link
+  OK   payment    tx 2a9a4ad6...2e3c credited 3.0000000 USDC to GCPWUCBP...G6CQ (ledger 6006216)
+  OK   feedback   agent 230 on Stellar 8004 (stellar:testnet): record #1 by GBJDUWQN...RNWA carries this receipt's hash (tx f434744f...93b3)
+
+RECEIPT VERIFIED
+```
+
+Revisa la firma, la cadena entre los comprobantes entregados, el pago en la red y el feedback en
+Stellar 8004 cuando la tienda escribió uno. La respuesta de tu tienda se usa solo para ubicar el
+feedback; lo que se cree es lo que dice la red. `--require-feedback` reprueba un comprobante cuyo
+feedback no se puede confirmar, `--agent` y `--feedback-tx` lo buscan a mano, y `--json` imprime el
+reporte completo. El código de salida es 0 solo cuando todo lo revisado se sostiene.
 
 Escribir un comprobante nunca te puede costar una venta: si la cadena no se puede escribir, la
 orden igual se completa y el hueco aparece en `receipts verify`. Si tienes un motivo, se apaga con

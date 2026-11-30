@@ -287,6 +287,64 @@ npx @agentpos/site agents register ./attestation.json
 npx @agentpos/site agents revoke GAGENT... -r "key lost"
 ```
 
+### Agents with a public record (Stellar 8004)
+
+Stellar 8004 is a public registry of agents on Stellar: an identity registry where an agent is
+registered once, by its owner, and a reputation registry where the stores it bought from write
+feedback about it. Turn it on and your store reads it before it quotes, and writes to it after it
+is paid:
+
+```json
+{
+  "stellar8004": { "enabled": true },
+  "policy": {
+    "agentRegistry": {
+      "requireRegistered": true,
+      "minFeedbackCount": 3,
+      "minReputation": 80,
+      "trustedReviewers": ["GSTORE..."]
+    }
+  }
+}
+```
+
+| Rule | What it does |
+| --- | --- |
+| `requireRegistered` | Only registered agents may buy. Anyone else gets `POLICY_AGENT_NOT_REGISTERED`. |
+| `minFeedbackCount` | The agent needs at least this many feedback records. |
+| `minReputation` | The agent's average feedback must reach this value. Stores write 100 for a settled order. |
+| `trustedReviewers` | Whose feedback counts. Empty means every author on record. |
+
+An agent names its registry id in the `x-agent-registry-id` header of a signed request. Your store
+believes it only after the network confirms that the key which signed the request controls that
+agent. A key that claims someone else's agent gets `AGENT_REGISTRY_MISMATCH`. If the registry cannot
+be read and your rules depend on it, the agent gets `AGENT_REGISTRY_UNAVAILABLE` (503) and nothing is
+charged; if your rules do not depend on it, the sale goes on.
+
+Name the stores you trust in `trustedReviewers` before you rely on a reputation rule. Counting
+every author lets anyone raise an agent's score from fresh accounts. And a reputation rule cannot be
+met by an agent nobody has sold to yet, so it shuts out new agents: that is the trade you are
+making.
+
+**Feedback after each sale.** When an order from a registered agent settles, your store writes one
+feedback record about that agent: value 100, the payment's transaction hash, and the hash of the
+receipt you signed. It is signed with your receipt key (`<dataDir>/receipt-signer.json`), so the
+same key that signed the receipt vouches for it on the network. That key still holds no payments,
+but it now pays a network fee per record, so **send it a little XLM**. On testnet on 2026-11-30 a
+record cost between 0.07 and 0.16 XLM.
+
+```bash
+npx @agentpos/site feedback          # what was written, what is pending, and the key to fund
+npx @agentpos/site feedback run      # write what is due now
+```
+
+One record per payment, ever: a retry first asks the registry whether an earlier attempt landed.
+Feedback that cannot be written is retried with growing pauses and never delays or fails an order.
+To read the registry without writing to it, set `"stellar8004": { "enabled": true, "feedback": false }`.
+
+The records are public and permanent. They say that an agent bought from you and paid; they carry
+no buyer name, no address and no order contents.
+
 ## Rotating the merchant API token
 
 `MERCHANT_API_TOKEN` is the store owner's bearer token for the read-only merchant API
@@ -351,6 +409,29 @@ The first two are offline and total. The third is the only part that needs the n
 unreachable Horizon returns *unknown*, never *invalid*. The wire format is specified for third
 parties in [`packages/receipts/SPEC.md`](../packages/receipts/SPEC.md) and
 [`specs/extensions/agent-commerce-receipts.md`](../specs/extensions/agent-commerce-receipts.md).
+
+**One command for anyone.** A buyer, an auditor or another store can check a receipt without your
+database, your token or an account:
+
+```bash
+npx @agentpos/site receipt verify https://shop.example/agentpos/orders/<orderId>/receipt
+npx @agentpos/site receipt verify ./receipt.json --offline
+```
+
+```text
+  OK   signature  1 receipt(s): each hashes to its stated hash and is signed by GBJDUWQN...RNWA
+  OK   chain      one receipt: nothing to link
+  OK   payment    tx 2a9a4ad6...2e3c credited 3.0000000 USDC to GCPWUCBP...G6CQ (ledger 6006216)
+  OK   feedback   agent 230 on Stellar 8004 (stellar:testnet): record #1 by GBJDUWQN...RNWA carries this receipt's hash (tx f434744f...93b3)
+
+RECEIPT VERIFIED
+```
+
+It checks the signature, the chain among the receipts given, the payment on the ledger, and the
+feedback on Stellar 8004 when the store wrote one. Your store's answer is used only to find the
+feedback; what is believed is what the network says. `--require-feedback` fails a receipt whose
+feedback cannot be confirmed, `--agent` and `--feedback-tx` look for it by hand, and `--json`
+prints the full report. The exit code is 0 only when everything checked holds.
 
 Writing a receipt can never cost you a sale: if the chain cannot be written the order still
 completes, and the gap shows up in `receipts verify`. Turn the whole thing off with
