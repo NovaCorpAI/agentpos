@@ -1,4 +1,6 @@
 export {
+  agentRegistryPolicySchema,
+  requiresRegisteredAgent,
   evaluatePolicy,
   merchantPolicySchema,
   periodStart,
@@ -8,6 +10,8 @@ export {
   POLICY_DENY_CODES,
 } from "./policy.js";
 export type {
+  AgentRegistryPolicy,
+  PolicyAgentFacts,
   MerchantPolicy,
   MerchantPolicyInput,
   PolicyDecision,

@@ -129,3 +129,76 @@ describe("merchant policy", () => {
     expect(() => policy({ maxQuantityPerItem: 0 })).toThrow();
   });
 });
+
+describe("agent registry rules", () => {
+  const registered = (reputation?: { count: number; value: string; decimals: number }) => ({
+    registered: true,
+    agentId: 167,
+    ...(reputation ? { reputation } : {}),
+  });
+
+  it("asks nothing of the agent by default", () => {
+    expect(evaluatePolicy(OPEN_POLICY, input())).toEqual({ decision: "allowed" });
+  });
+
+  it("refuses an unregistered agent when registration is required", () => {
+    const rules = policy({ agentRegistry: { requireRegistered: true } });
+    const anonymous = evaluatePolicy(rules, input());
+    expect(anonymous.decision === "denied" && anonymous.code).toBe("POLICY_AGENT_NOT_REGISTERED");
+    const unproven = evaluatePolicy(rules, input({ agent: { registered: false, agentId: 167 } }));
+    expect(unproven.decision === "denied" && unproven.code).toBe("POLICY_AGENT_NOT_REGISTERED");
+    expect(evaluatePolicy(rules, input({ agent: registered() }))).toEqual({ decision: "allowed" });
+  });
+
+  it("treats a reputation bound as requiring registration", () => {
+    const d = evaluatePolicy(policy({ agentRegistry: { minFeedbackCount: 1 } }), input());
+    expect(d.decision === "denied" && d.code).toBe("POLICY_AGENT_NOT_REGISTERED");
+  });
+
+  it("refuses a registered agent with too little feedback, and says what it found", () => {
+    const rules = policy({ agentRegistry: { minFeedbackCount: 3 } });
+    const d = evaluatePolicy(
+      rules,
+      input({ agent: registered({ count: 2, value: "100", decimals: 0 }) }),
+    );
+    expect(d.decision === "denied" && d.code).toBe("POLICY_AGENT_REPUTATION");
+    if (d.decision === "denied") {
+      expect(d.details).toMatchObject({ agentId: 167, failed: "count", found: { count: 2 } });
+    }
+    expect(
+      evaluatePolicy(rules, input({ agent: registered({ count: 3, value: "100", decimals: 0 }) })),
+    ).toEqual({ decision: "allowed" });
+  });
+
+  it("refuses a reputation below the bound, inclusive at the boundary", () => {
+    const rules = policy({ agentRegistry: { minReputation: 80 } });
+    const low = evaluatePolicy(
+      rules,
+      input({ agent: registered({ count: 5, value: "79", decimals: 0 }) }),
+    );
+    expect(low.decision === "denied" && low.code).toBe("POLICY_AGENT_REPUTATION");
+    expect(
+      evaluatePolicy(rules, input({ agent: registered({ count: 5, value: "80", decimals: 0 }) })),
+    ).toEqual({ decision: "allowed" });
+    // No feedback at all cannot satisfy a value bound.
+    const none = evaluatePolicy(rules, input({ agent: registered() }));
+    expect(none.decision === "denied" && none.code).toBe("POLICY_AGENT_REPUTATION");
+  });
+
+  it("checks suspension before the agent, and the agent before the cart", () => {
+    const suspended = evaluatePolicy(
+      policy({ status: "suspended", agentRegistry: { requireRegistered: true } }),
+      input(),
+    );
+    expect(suspended.decision === "denied" && suspended.code).toBe("POLICY_SUSPENDED");
+    const both = evaluatePolicy(
+      policy({ excludedItems: ["mug"], agentRegistry: { requireRegistered: true } }),
+      input(),
+    );
+    expect(both.decision === "denied" && both.code).toBe("POLICY_AGENT_NOT_REGISTERED");
+  });
+
+  it("rejects a reviewer that is not a Stellar address", () => {
+    expect(() => policy({ agentRegistry: { trustedReviewers: ["not-an-address"] } })).toThrow();
+  });
+});

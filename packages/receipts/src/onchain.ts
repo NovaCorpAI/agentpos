@@ -62,6 +62,11 @@ function issuerFor(network: string, override?: string): string | undefined {
   return undefined;
 }
 
+/** Horizon gives the native asset a type and no code; receipts call it XLM. */
+function codeOf(effect: HorizonEffect): string | undefined {
+  return effect.asset_code ?? (effect.asset_type === "native" ? "XLM" : undefined);
+}
+
 /** Amounts on Horizon are decimal strings with 7 places; receipts carry integer minor units. */
 function toMinor(amount: string): bigint | undefined {
   const match = /^(\d+)(?:\.(\d{1,7}))?$/.exec(amount.trim());
@@ -142,7 +147,7 @@ export async function verifyPaymentOnChain(
   const match = credits.find(
     (e) =>
       (!destination || e.account === destination) &&
-      e.asset_code === payment.asset &&
+      codeOf(e) === payment.asset &&
       e.amount !== undefined &&
       toMinor(e.amount) === expectedMinor,
   );
@@ -180,7 +185,7 @@ export async function verifyPaymentOnChain(
     credited: {
       account: match.account ?? "",
       amount: match.amount ?? "",
-      assetCode: match.asset_code ?? "",
+      assetCode: codeOf(match) ?? "",
       ...(match.asset_issuer ? { assetIssuer: match.asset_issuer } : {}),
     },
   };

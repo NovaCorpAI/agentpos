@@ -32,6 +32,8 @@ import {
   proxySnippets,
 } from "./proxy.js";
 import type { ProxyTarget } from "./proxy.js";
+import { loadEvidence, verifyEvidence } from "./receipt-verify.js";
+import type { EvidenceReport } from "./receipt-verify.js";
 import { SiteStorage } from "./storage.js";
 
 function loadDotEnv(cwd: string): void {
@@ -623,6 +625,192 @@ program
       }
     },
   );
+
+// ---------------------------------------------------------------------------
+/** Prints a verification report the way a person reads it: one line per check. */
+function printEvidenceReport(report: EvidenceReport): void {
+  const line = (state: "ok" | "fail" | "skip", label: string, text: string): void => {
+    const mark =
+      state === "ok" ? pc.green("OK  ") : state === "fail" ? pc.red("FAIL") : pc.dim("--  ");
+    console.log(`  ${mark} ${label.padEnd(10)} ${text}`);
+  };
+  const short = (value: string | undefined): string =>
+    value && value.length > 16 ? `${value.slice(0, 8)}...${value.slice(-4)}` : (value ?? "");
+  const detail = (text: string): void => console.log(pc.red(`${" ".repeat(18)}${text}`));
+
+  console.log(pc.dim(`receipt verify: ${report.source}`));
+  const bad = report.receipts.filter((r) => !r.valid);
+  if (bad.length === 0) {
+    line(
+      "ok",
+      "signature",
+      `${report.receipts.length} receipt(s): each hashes to its stated hash and is signed by ${short(report.chain.signer)}`,
+    );
+  } else {
+    line("fail", "signature", `${bad.length} of ${report.receipts.length} receipt(s) do not verify`);
+    for (const receipt of bad)
+      for (const issue of receipt.issues) detail(`[${issue.code}] ${issue.message}`);
+  }
+
+  if (report.chain.ok) {
+    line(
+      "ok",
+      "chain",
+      report.receipts.length === 1
+        ? "one receipt: nothing to link"
+        : `one signer${report.chain.gaps > 0 ? `; ${report.chain.gaps} pair(s) not consecutive, so their link cannot be checked from here` : ", every link intact"}`,
+    );
+  } else {
+    line("fail", "chain", `${report.chain.issues.length} issue(s)`);
+    for (const issue of report.chain.issues) detail(`[${issue.code}] ${issue.message}`);
+  }
+
+  const payment = report.payment.result;
+  if (!report.payment.checked) {
+    line("skip", "payment", `not checked: ${report.payment.reason ?? ""}`);
+  } else if (payment?.confirmed) {
+    line(
+      "ok",
+      "payment",
+      `tx ${short(payment.txHash)} credited ${payment.credited?.amount} ${payment.credited?.assetCode} to ${short(payment.credited?.account)} (ledger ${payment.ledger})`,
+    );
+  } else {
+    line("fail", "payment", payment?.reason ?? "not confirmed");
+  }
+
+  const feedback = report.feedback;
+  if (!feedback.checked) {
+    line("skip", "feedback", `not checked: ${feedback.reason ?? ""}`);
+  } else if (feedback.level === "receipt-hash") {
+    line(
+      "ok",
+      "feedback",
+      `agent ${feedback.agentId} on Stellar 8004 (${feedback.network}): record #${feedback.index} by ${short(feedback.author)} carries this receipt's hash (tx ${short(feedback.txHash)})`,
+    );
+  } else if (feedback.level === "payment") {
+    line(
+      "fail",
+      "feedback",
+      `agent ${feedback.agentId}: record #${feedback.index} by ${short(feedback.author)} names this payment, but the receipt hash was not compared. Pass --feedback-tx <hash>.`,
+    );
+  } else {
+    line("fail", "feedback", `agent ${feedback.agentId}: no feedback matches this receipt`);
+    for (const issue of feedback.issues ?? []) detail(`[${issue.code}] ${issue.message}`);
+  }
+  if (feedback.checked && feedback.agentKeyControlsAgent !== undefined) {
+    console.log(
+      pc.dim(
+        `${" ".repeat(18)}the buyer key on the receipt ${feedback.agentKeyControlsAgent ? "controls" : "does NOT control"} agent ${feedback.agentId} in the identity registry today`,
+      ),
+    );
+  }
+  console.log(report.ok ? pc.green("\nRECEIPT VERIFIED") : pc.red("\nRECEIPT NOT VERIFIED"));
+}
+
+program
+  .command("receipt")
+  .description(
+    "Verify a receipt as a third party: signature, chain, payment on the ledger, and its feedback on Stellar 8004",
+  )
+  .argument("<action>", "verify")
+  .argument("<source>", "receipt JSON file, or the URL of an order's receipt")
+  .option(
+    "--agent <id>",
+    "agent id in the Stellar 8004 identity registry, when the store gave no pointer",
+  )
+  .option(
+    "--feedback-tx <hash>",
+    "transaction that wrote the feedback, when the store gave no pointer",
+  )
+  .option("--require-feedback", "fail unless the feedback is confirmed on the registry")
+  .option("--offline", "only check signature and chain; touch no network")
+  .option("--rpc-url <url>", "Soroban RPC to read the registry from (required on mainnet)")
+  .option("--json", "print the report as JSON")
+  .action(
+    async (
+      action: string,
+      source: string,
+      opts: {
+        agent?: string;
+        feedbackTx?: string;
+        requireFeedback?: boolean;
+        offline?: boolean;
+        rpcUrl?: string;
+        json?: boolean;
+      },
+    ) => {
+      try {
+        if (action !== "verify") {
+          throw new AgentPOSError("CONFIG_INVALID", `Unknown action '${action}'`, {
+            hint: "Use: agentpos receipt verify <file or URL>",
+          });
+        }
+        if (opts.agent !== undefined && !/^\d{1,10}$/.test(opts.agent)) {
+          throw new AgentPOSError("CONFIG_INVALID", `'${opts.agent}' is not an agent id`, {
+            hint: "Agent ids are the numbers the identity registry assigns.",
+          });
+        }
+        const report = await verifyEvidence(await loadEvidence(source), {
+          offline: opts.offline,
+          requireFeedback: opts.requireFeedback,
+          feedbackTx: opts.feedbackTx,
+          rpcUrl: opts.rpcUrl ?? process.env.AGENTPOS_RPC_URL,
+          ...(opts.agent !== undefined ? { agentId: Number(opts.agent) } : {}),
+        });
+        if (opts.json) console.log(JSON.stringify(report, null, 2));
+        else printEvidenceReport(report);
+        if (!report.ok) process.exitCode = 1;
+      } catch (err) {
+        die(err);
+      }
+    },
+  );
+
+// ---------------------------------------------------------------------------
+program
+  .command("feedback")
+  .description("Feedback this store writes to Stellar 8004 after each settled order")
+  .argument("[action]", "list | run", "list")
+  .action(async (action: string) => {
+    const cwd = program.opts<{ cwd: string }>().cwd;
+    loadDotEnv(cwd);
+    try {
+      const gate = await createAgentPOS({ cwd });
+      const feedback = gate.agentFeedback;
+      if (!feedback) {
+        throw new AgentPOSError("CONFIG_INVALID", "This store writes no agent feedback", {
+          hint: 'Set "stellar8004": { "enabled": true } in agentpos.config.json (receipts must be on).',
+        });
+      }
+      if (action === "run") {
+        const done = await feedback.process();
+        console.log(`${done.length} record(s) attempted`);
+      } else if (action !== "list") {
+        throw new AgentPOSError("CONFIG_INVALID", `Unknown action '${action}'`, {
+          hint: "Use list or run.",
+        });
+      }
+      console.log(
+        pc.dim(
+          `feedback is signed by ${feedback.author} (your receipt key); it pays the network fee of each record, so keep a little XLM in it`,
+        ),
+      );
+      const jobs = feedback.list({ limit: 50 });
+      if (jobs.length === 0) console.log("no feedback yet");
+      for (const job of jobs) {
+        const color =
+          job.status === "sent" ? pc.green : job.status === "failed" ? pc.red : pc.yellow;
+        console.log(
+          `${color(job.status.padEnd(7))} order ${job.orderId} agent ${job.agentId} ${job.feedbackTxHash ? `tx ${job.feedbackTxHash}` : ""}`,
+        );
+        if (job.status !== "sent" && job.lastError)
+          console.log(pc.dim(`        ${job.lastError.code}: ${job.lastError.message}`));
+      }
+      gate.storage.close();
+    } catch (err) {
+      die(err);
+    }
+  });
 
 // ---------------------------------------------------------------------------
 program

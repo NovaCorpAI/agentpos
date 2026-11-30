@@ -156,6 +156,22 @@ export interface AgentIdentityRecord {
   name?: string | undefined;
   attested: boolean;
   verifiedAt?: string | undefined;
+  /**
+   * The agent's entry in a public agent registry (Stellar 8004), when the agent claimed one and
+   * the store confirmed on the network that the key signing the request controls it.
+   */
+  registry?: AgentRegistryRecord | undefined;
+}
+
+export interface AgentRegistryRecord {
+  /** CAIP-2 network of the registry. */
+  network: string;
+  agentId: number;
+  /** Owner of the agent in the identity registry, as read when the cart was quoted. */
+  owner: string;
+  /** Reputation summary as read when the cart was quoted. `value` is an integer string. */
+  reputation?: { count: number; value: string; decimals: number } | undefined;
+  checkedAt: string;
 }
 
 export interface Cart {

@@ -27,6 +27,7 @@ import {
 import type { ApprovalRequest, ApprovalStatus, ApprovalStore } from "@agentpos/approvals";
 import type { AgentRecord, AgentStatus, AgentStore } from "@agentpos/identity";
 import type { Receipt, ReceiptStore } from "@agentpos/receipts";
+import type { FeedbackJob, FeedbackStatus, FeedbackStore } from "./agent-registry.js";
 
 type Row = { json: string };
 
@@ -115,6 +116,9 @@ export class SiteStorage {
       create table if not exists receipts (seq integer primary key, hash text not null unique, prev text not null, event text not null, order_id text, at text not null, json text not null);
       create index if not exists receipts_order_idx on receipts(order_id);
       create index if not exists receipts_at_idx on receipts(at);
+      create table if not exists agent_feedback (payment_tx_hash text primary key, order_id text not null, status text not null, next_attempt_at text not null, created_at text not null, json text not null);
+      create index if not exists agent_feedback_order_idx on agent_feedback(order_id);
+      create index if not exists agent_feedback_due_idx on agent_feedback(status, next_attempt_at);
       create table if not exists meta (key text primary key, value text not null);
     `);
     this.migratePaymentsKey();
@@ -693,6 +697,77 @@ export class SiteStorage {
           .prepare("select json from receipts where order_id = ? order by seq asc")
           .all(orderId) as Row[];
         return rows.map((r) => JSON.parse(r.json) as Receipt);
+      },
+    };
+  }
+
+  // agent feedback (Stellar 8004) --------------------------------------------
+  /**
+   * Feedback the store owes or has written, one row per settled payment. The payment hash is
+   * the primary key, so the database itself refuses a second job for the same payment.
+   */
+  feedbackStore(): FeedbackStore {
+    const db = this.db;
+    const parse = (row: Row | undefined): FeedbackJob | undefined =>
+      row ? (JSON.parse(row.json) as FeedbackJob) : undefined;
+    return {
+      insert(job: FeedbackJob): boolean {
+        const result = db
+          .prepare(
+            "insert into agent_feedback (payment_tx_hash, order_id, status, next_attempt_at, created_at, json) values (?, ?, ?, ?, ?, ?) on conflict(payment_tx_hash) do nothing",
+          )
+          .run(
+            job.paymentTxHash,
+            job.orderId,
+            job.status,
+            job.nextAttemptAt,
+            job.createdAt,
+            JSON.stringify(job),
+          );
+        return Number(result.changes) > 0;
+      },
+      update(job: FeedbackJob): void {
+        db.prepare(
+          "update agent_feedback set status = ?, next_attempt_at = ?, json = ? where payment_tx_hash = ?",
+        ).run(job.status, job.nextAttemptAt, JSON.stringify(job), job.paymentTxHash);
+      },
+      get(paymentTxHash: string): FeedbackJob | undefined {
+        return parse(
+          db
+            .prepare("select json from agent_feedback where payment_tx_hash = ?")
+            .get(paymentTxHash) as Row | undefined,
+        );
+      },
+      byOrder(orderId: string): FeedbackJob | undefined {
+        return parse(
+          db
+            .prepare(
+              "select json from agent_feedback where order_id = ? order by created_at desc limit 1",
+            )
+            .get(orderId) as Row | undefined,
+        );
+      },
+      due(now: Date, limit: number): FeedbackJob[] {
+        const rows = db
+          .prepare(
+            "select json from agent_feedback where status = 'pending' and next_attempt_at <= ? order by created_at asc limit ?",
+          )
+          .all(now.toISOString(), limit) as Row[];
+        return rows.map((r) => JSON.parse(r.json) as FeedbackJob);
+      },
+      list(options: { status?: FeedbackStatus; limit?: number } = {}): FeedbackJob[] {
+        const rows = (
+          options.status
+            ? db
+                .prepare(
+                  "select json from agent_feedback where status = ? order by created_at desc limit ?",
+                )
+                .all(options.status, options.limit ?? 200)
+            : db
+                .prepare("select json from agent_feedback order by created_at desc limit ?")
+                .all(options.limit ?? 200)
+        ) as Row[];
+        return rows.map((r) => JSON.parse(r.json) as FeedbackJob);
       },
     };
   }

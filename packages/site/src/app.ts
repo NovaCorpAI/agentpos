@@ -76,11 +76,14 @@ import {
 import { ReceiptChain, verifyChain, verifyReceipt } from "@agentpos/receipts";
 import { IdentityService } from "@agentpos/identity";
 import type { AgentIdentity } from "@agentpos/identity";
+import { AGENT_REGISTRY_ID_HEADER, Stellar8004, keypairSigner } from "@agentpos/stellar8004";
 import { CatalogService, parseCatalogQuery } from "./catalog.js";
 import { buildDashboardHtml } from "./dashboard.js";
 import { CheckoutService } from "./checkout.js";
 import type { AlertSink } from "./checkout.js";
 import type { SiteConfig } from "./config.js";
+import { AgentFeedbackService, AgentRegistryCheck, feedbackView } from "./agent-registry.js";
+import type { AgentRegistry } from "./agent-registry.js";
 import { FailoverFacilitator, resolveFacilitatorEndpoints } from "./facilitators.js";
 import type { FacilitatorClientFactory, FacilitatorEndpoint } from "./facilitators.js";
 import { createMcpHandler } from "./mcp.js";
@@ -143,6 +146,11 @@ export interface AgentPOSDeps {
   approvals?: ApprovalService;
   /** Know Your Agent (M3). Built from storage and site.identity when omitted. */
   identity?: IdentityService;
+  /**
+   * Agent registry (Stellar 8004). Built for the store's network when `site.stellar8004` is
+   * enabled; tests hand in a fake.
+   */
+  agentRegistry?: AgentRegistry;
   /** Signed audit chain (M4). Built from storage and the store's receipt key when omitted. */
   receipts?: ReceiptChain;
   /** Overrides the receipt signing secret (tests, or a merchant managing their own key). */
@@ -192,6 +200,11 @@ export interface AgentPOSSite {
   /** Signed audit chain, when the site keeps receipts (M4). */
   receipts: ReceiptChain | undefined;
   /**
+   * Feedback the store writes to the agent registry after each settled order, when
+   * `site.stellar8004` is on. `process()` writes what is due; the sidecar also runs it on a timer.
+   */
+  agentFeedback: AgentFeedbackService | undefined;
+  /**
    * Payments received on extra networks against the store's records (D3), when a network brings
    * a watcher. The sidecar runs it on a timer; `run()` is also safe to call by hand.
    */
@@ -236,6 +249,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   POLICY_PERIOD_LIMIT: 403,
   POLICY_SHIPPING_COUNTRY: 403,
   POLICY_APPROVAL_REQUIRED: 403,
+  POLICY_AGENT_NOT_REGISTERED: 403,
+  POLICY_AGENT_REPUTATION: 403,
   // human approvals (M2)
   APPROVAL_NOT_FOUND: 404,
   APPROVAL_UNAUTHORIZED: 401,
@@ -255,6 +270,10 @@ const STATUS_BY_CODE: Record<string, number> = {
   AGENT_ATTESTATION_INVALID: 403,
   AGENT_REVOKED: 403,
   AGENT_NOT_FOUND: 404,
+  // agent registry (Stellar 8004): the claim does not hold (403), or the registry is down and
+  // the store's policy depends on it (503, retryable).
+  AGENT_REGISTRY_MISMATCH: 403,
+  AGENT_REGISTRY_UNAVAILABLE: 503,
 };
 
 function errorResponse(c: Context, err: unknown): Response {
@@ -415,10 +434,12 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
       : undefined);
   checkout.setApprovals(approvals);
 
+  let receiptSignerSecret: string | undefined;
   if (site.receipts.enabled) {
     const signer = deps.receiptSecret
       ? { secret: deps.receiptSecret }
       : loadOrCreateReceiptSigner(site.dataDir);
+    receiptSignerSecret = signer.secret;
     receipts =
       deps.receipts ??
       new ReceiptChain({
@@ -444,6 +465,44 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
       logger,
     });
   setInterval(() => identity.sweepNonces(), 60_000).unref();
+  // Agent registry (Stellar 8004). Reading it is what lets the policy ask for a registered
+  // agent; writing to it is the feedback each settled order leaves behind.
+  const agentRegistry: AgentRegistry | undefined =
+    deps.agentRegistry ??
+    (site.stellar8004.enabled
+      ? new Stellar8004({
+          network: core.caip2,
+          rpcUrl: core.rpcUrl,
+          allowMainnet: core.allowMainnet,
+        })
+      : undefined);
+  const registryCheck = agentRegistry
+    ? new AgentRegistryCheck({
+        registry: agentRegistry,
+        rules: site.policy.agentRegistry,
+        logger,
+      })
+    : undefined;
+  // Feedback is signed with the receipt key, so it needs receipts on. That key is the
+  // merchant's, on the merchant's machine; it pays only the network fee of each record.
+  const agentFeedback =
+    agentRegistry && site.stellar8004.feedback && receiptSignerSecret
+      ? new AgentFeedbackService({
+          registry: agentRegistry,
+          signer: keypairSigner(receiptSignerSecret),
+          store: storage.feedbackStore(),
+          receiptsBaseUrl: `${siteUrl}${base}`,
+          siteUrl,
+          logger,
+        })
+      : undefined;
+  if (agentFeedback) {
+    const feedback = agentFeedback;
+    checkout.setSettledHook((order, receipt) => {
+      if (feedback.enqueue(order, receipt)) void feedback.process();
+    });
+    setInterval(() => void feedback.process(), 60_000).unref();
+  }
   const routes: SiteRoutes = {
     manifest: `${siteUrl}/.well-known/ucp`,
     catalog: `${siteUrl}${base}/catalog`,
@@ -944,6 +1003,11 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
         url: c.req.url,
         body: raw,
       });
+      // A registry id is believed only after the network confirms that the key which signed
+      // this request controls that agent.
+      if (registryCheck) {
+        agent = await registryCheck.resolve(c.req.header(AGENT_REGISTRY_ID_HEADER), agent);
+      }
     } catch (err) {
       return errorResponse(c, err);
     }
@@ -1522,9 +1586,13 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
           }),
         );
       }
+      const feedback = feedbackView(agentFeedback?.forOrder(orderId));
       return c.json({
         receipts: found,
         verification: verifyChain(found),
+        // Where the store's feedback about the buying agent lives on Stellar 8004, when the
+        // agent named a registry entry. A pointer, not a proof: check it on the network.
+        ...(feedback ? { feedback } : {}),
         howToVerify:
           "Recompute sha256 over the canonical JSON of `body` and check `signature` against `body.store.signer` (Ed25519). See packages/receipts/SPEC.md.",
       });
@@ -1541,7 +1609,14 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
           }),
         );
       }
-      return c.json({ receipt, verification: verifyReceipt(receipt) });
+      const feedback = receipt.body.order
+        ? feedbackView(agentFeedback?.forOrder(receipt.body.order.id))
+        : undefined;
+      return c.json({
+        receipt,
+        verification: verifyReceipt(receipt),
+        ...(feedback && feedback.receiptHash === receipt.hash ? { feedback } : {}),
+      });
     });
   }
 
@@ -1578,6 +1653,7 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
     approvals,
     identity,
     receipts,
+    agentFeedback,
     reconciler,
     routes,
   };

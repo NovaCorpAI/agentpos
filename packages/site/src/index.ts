@@ -65,6 +65,30 @@ export {
 export type { ProxyInput, ProxyTarget } from "./proxy.js";
 export { createAgentPOSApp, cartView, orderView } from "./app.js";
 export type { AgentPOSDeps, AgentPOSSite, X402StoreNetwork } from "./app.js";
+export {
+  AgentFeedbackService,
+  AgentRegistryCheck,
+  FEEDBACK_STATUSES,
+  MemoryFeedbackStore,
+  feedbackView,
+  retryDelayMs,
+} from "./agent-registry.js";
+export type {
+  AgentFeedbackOptions,
+  AgentRegistry,
+  AgentRegistryCheckOptions,
+  FeedbackJob,
+  FeedbackStatus,
+  FeedbackStore,
+} from "./agent-registry.js";
+export { loadEvidence, parseEvidence, verifyEvidence } from "./receipt-verify.js";
+export type {
+  Evidence,
+  EvidenceRegistry,
+  EvidenceReport,
+  FeedbackPointer,
+  VerifyEvidenceOptions,
+} from "./receipt-verify.js";
 export { PaymentReconciler } from "./reconcile.js";
 export type {
   NetworkReconciliation,
