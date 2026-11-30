@@ -6,6 +6,12 @@ All public packages share one version. Dates are the day the tag was pushed.
 
 - Mandate account, testnet only: `keep-alive` pays the rent of the three contracts so the
   network does not archive them.
+- WooCommerce, fix: one payment, one order. Before creating an order the connector looks for
+  the one an earlier attempt may have created (by transaction id, or by the AgentPOS order id
+  in its meta), so a create that timed out or whose answer was lost is not repeated. Requests
+  to the store now have a 20 second limit (`timeoutMs`).
+- Store, fix: one push per order at a time, and one retry pass at a time. A slow platform got
+  the same order posted by the settlement, the retry worker and a manual retry.
 
 ## 0.1.9 (2026-11-30)
 
