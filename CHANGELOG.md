@@ -2,7 +2,7 @@
 
 All public packages share one version. Dates are the day the tag was pushed.
 
-## Unreleased
+## 0.1.8 (2026-11-30)
 
 - New package `@agentpos/stellar8004`: agent identity and reputation on Stellar 8004 for any
   x402 seller on Stellar. Reads the identity and reputation registries, writes feedback tied to
