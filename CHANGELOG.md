@@ -39,6 +39,13 @@ All public packages share one version. Dates are the day the tag was pushed.
 - Store, fix: the retry loop finds orders waiting for the platform oldest first, in SQL. With
   more than 500 newer paid orders, an older stuck one dropped out of the retries and of
   `/health`.
+- Release: the workflow publishes only a commit of `main` whose CI run is green, and waits for
+  it. 0.1.8 and 0.1.9 were tagged seconds after merging, before the testnet jobs had reported.
+- Release: `release:check --registry` refuses to start when a public package is not on npm yet,
+  instead of stopping half way with some packages already published.
+- CI: a merge to `main` no longer cancels the run of the merge before it, and the testnet jobs
+  fail on `main` when the facilitator key is missing instead of ending green untested.
+- Store: `agentpos backup` copies the receipt signing key next to the database.
 
 ## 0.1.9 (2026-11-30)
 

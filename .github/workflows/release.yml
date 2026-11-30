@@ -18,6 +18,8 @@ on:
 permissions:
   contents: read
   id-token: write
+  # To read the CI run of the tagged commit.
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -29,6 +31,37 @@ jobs:
     environment: npm
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag must be a commit of main whose CI is green
+        # The testnet jobs run on main only, so this is the one place a release can wait for
+        # them. A tag pushed seconds after a merge used to publish before they had reported.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main."
+            exit 1
+          fi
+          for attempt in $(seq 1 80); do
+            run=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push \
+              --json status,conclusion,url --jq '.[0] | "\(.status) \(.conclusion) \(.url)"')
+            case "$run" in
+              "completed success"*)
+                echo "CI is green for $GITHUB_SHA: $run"
+                exit 0
+                ;;
+              completed*)
+                echo "::error::CI for $GITHUB_SHA did not pass: $run. Fix or re-run it, then re-run this job."
+                exit 1
+                ;;
+            esac
+            echo "waiting for CI on $GITHUB_SHA ($run)"
+            sleep 30
+          done
+          echo "::error::CI for $GITHUB_SHA did not finish in 40 minutes."
+          exit 1
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -41,7 +74,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
       - name: Check publish metadata against the tag
-        run: node scripts/check-publish.mjs "${GITHUB_REF_NAME#v}"
+        run: node scripts/check-publish.mjs "${GITHUB_REF_NAME#v}" --registry
       - name: Pack (what would be uploaded)
         run: |
           mkdir -p /tmp/packs

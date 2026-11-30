@@ -416,6 +416,11 @@ npx @agentpos/site receipts export --from 2026-08-01 --to 2026-08-31 -o august.j
 The buyer gets their own copy at `GET /agentpos/orders/<orderId>/receipt`, and a single receipt is
 also addressable by hash at `/agentpos/receipts/<hash>`.
 
+`agentpos backup` writes the database and, next to it, a copy of the receipt key
+(`receipt-signer-<date>.json`). Keep the two together: a database restored without its key makes
+the store sign with a new one, and the receipt chain breaks at that point. If the key comes from
+`AGENTPOS_RECEIPT_SECRET`, it is not in the backup; keep that value with it.
+
 **Verification is offline and needs nobody.** A receipt is JSON: recompute SHA-256 over the
 canonical JSON of `body` and check `signature` against `body.store.signer` (Ed25519). Programmatic
 form:

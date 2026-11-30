@@ -9,7 +9,10 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A new push to a pull request replaces the run before it. On main every commit keeps its
+  # own run: the testnet jobs only run there, and a merge right after another used to cancel
+  # them for the first commit, which then was never tested on testnet.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -145,6 +148,13 @@ jobs:
       AGENTPOS_FACILITATOR_API_KEY: ${{ secrets.AGENTPOS_FACILITATOR_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+      - name: The testnet jobs need the facilitator key
+        # Without the secret every testnet step below is skipped and the job ends green
+        # having tested nothing. On main that is a failure, not a pass.
+        if: ${{ github.ref == 'refs/heads/main' && env.AGENTPOS_FACILITATOR_API_KEY == '' }}
+        run: |
+          echo "::error::AGENTPOS_FACILITATOR_API_KEY is not set: the testnet jobs cannot run on main."
+          exit 1
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -178,6 +188,13 @@ jobs:
       AGENTPOS_FACILITATOR_API_KEY: ${{ secrets.AGENTPOS_FACILITATOR_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+      - name: The testnet jobs need the facilitator key
+        # Without the secret every testnet step below is skipped and the job ends green
+        # having tested nothing. On main that is a failure, not a pass.
+        if: ${{ github.ref == 'refs/heads/main' && env.AGENTPOS_FACILITATOR_API_KEY == '' }}
+        run: |
+          echo "::error::AGENTPOS_FACILITATOR_API_KEY is not set: the testnet jobs cannot run on main."
+          exit 1
       - name: Keep this deployment's keys in the runner
         # An ad hoc deployment: throwaway keys in the runner's temp folder, and the public
         # record of the reference deployment is left alone.
