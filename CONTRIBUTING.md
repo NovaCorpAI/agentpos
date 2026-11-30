@@ -88,6 +88,14 @@ The workflow publishes only a commit of `main` whose CI run is green, and waits 
 if it is still going. The jobs that touch testnet run on `main` only, so a pull request that
 passed can still fail there: tag after `main` is green, not right after merging.
 
+### Pinned actions
+
+Every action in `.github/workflows/` is pinned to a commit, with its tag in a comment, and the
+gitleaks image to a digest. A tag can be moved to other code after we reviewed it; a commit
+cannot, and the release job holds the permission to publish to npm. To update one, resolve the
+new tag to its commit (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`), read what changed, and
+replace the commit and the comment together.
+
 ### A new package
 
 Trusted publishing cannot create a package. The first version of a new public package has to

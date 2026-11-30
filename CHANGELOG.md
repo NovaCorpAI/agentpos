@@ -51,6 +51,7 @@ All public packages share one version. Dates are the day the tag was pushed.
 - CI: a merge to `main` no longer cancels the run of the merge before it, and the testnet jobs
   fail on `main` when the facilitator key is missing instead of ending green untested.
 - Store: `agentpos backup` copies the receipt signing key next to the database.
+- CI: every GitHub Action is pinned to a commit, and the gitleaks image to a digest.
 
 ## 0.1.9 (2026-11-30)
 
