@@ -56,6 +56,10 @@ All public packages share one version. Dates are the day the tag was pushed.
   `PAYMENT_WITHOUT_ORDER` for money with no order behind it, as extra networks already did.
   Where it stopped reading, and what is still unmatched, survive a restart.
   `"reconcile": { "ownNetwork": false }` turns it off.
+- Store, fix: the per-IP limits can no longer be dodged by changing `X-Forwarded-For`. The
+  caller's address is the entry the proxy wrote, counted from the right by `rateLimit.proxyHops`
+  (1 by default; 2 behind a CDN and your own proxy; 0 when reached directly). Callers with no
+  address no longer share one bucket.
 
 ## 0.1.9 (2026-11-30)
 

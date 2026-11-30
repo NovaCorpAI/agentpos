@@ -88,7 +88,7 @@ import { FailoverFacilitator, resolveFacilitatorEndpoints } from "./facilitators
 import type { FacilitatorClientFactory, FacilitatorEndpoint } from "./facilitators.js";
 import { createMcpHandler } from "./mcp.js";
 import { buildRulesView, registerMerchantApi } from "./merchant-api.js";
-import { TokenBucketLimiter, clientIp, rateLimit } from "./ratelimit.js";
+import { TokenBucketLimiter, clientIpBehind, rateLimit } from "./ratelimit.js";
 import { loadOrCreateReceiptSigner } from "./receipt-key.js";
 import { PaymentReconciler } from "./reconcile.js";
 import type { PaymentWatcher } from "./reconcile.js";
@@ -637,6 +637,7 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
 
   // --- rate limits (G1) --------------------------------------------------------
   const rl = site.rateLimit;
+  const clientIp = clientIpBehind(rl.proxyHops);
   const ipCartLimiter = new TokenBucketLimiter({
     perMinute: rl.cartPerMinutePerIp,
     burst: rl.burst,
@@ -1743,6 +1744,7 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
       receipts,
       facilitatorReport,
       limiter: merchantApiLimiter,
+      clientIp,
       logger,
     });
   }
