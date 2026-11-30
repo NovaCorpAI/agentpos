@@ -435,6 +435,16 @@ describe("receipt and feedback", () => {
     expect(result.issues).toEqual([]);
   });
 
+  it("reads the record straight from a correct index, and walks when the index is wrong", async () => {
+    const { registry, link } = await settled();
+    const direct = await verifyReceiptFeedback(registry, { ...link, feedbackIndex: 1 });
+    expect(direct.level).toBe("receipt-hash");
+    expect(direct.record?.index).toBe(1);
+    const wrongHint = await verifyReceiptFeedback(registry, { ...link, feedbackIndex: 7 });
+    expect(wrongHint.level).toBe("receipt-hash");
+    expect(wrongHint.record?.index).toBe(1);
+  });
+
   it("confirms only the payment when the feedback transaction is not given", async () => {
     const { registry, link } = await settled();
     const result = await verifyReceiptFeedback(registry, { ...link, feedbackTxHash: undefined });

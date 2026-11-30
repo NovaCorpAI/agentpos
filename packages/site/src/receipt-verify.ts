@@ -282,6 +282,7 @@ export async function verifyEvidence(
       agentId,
       paymentTxHash: payment.txHash,
       feedbackTxHash: feedbackTx,
+      feedbackIndex: pointer?.index,
     });
     const agentKey = settled.body.agent?.agentKey;
     report.feedback = {

@@ -24,6 +24,12 @@ export interface FeedbackReader {
     match: { tag1?: string; tag2: string },
   ): Promise<FeedbackRecord | undefined>;
   feedbackInTransaction(txHash: string): Promise<TransactionLookup>;
+  /** Reads one record by its index. Used to skip the walk when the index is known. */
+  readFeedback?(
+    agentId: number,
+    author: string,
+    index: number,
+  ): Promise<FeedbackRecord | undefined>;
 }
 
 /** `tag1` of the feedback an AgentPOS store writes for a settled order. */
@@ -39,6 +45,11 @@ export interface ReceiptLink {
   paymentTxHash: string;
   /** Hash of the transaction that wrote the feedback, when known. */
   feedbackTxHash?: string | undefined;
+  /**
+   * Where the record is said to be among the signer's feedback about the agent. A hint: it is
+   * read first, and believed only if it names this payment. Otherwise the records are walked.
+   */
+  feedbackIndex?: number | undefined;
 }
 
 export const RECEIPT_LINK_ISSUES = [
@@ -78,7 +89,12 @@ export async function verifyReceiptFeedback(
     issues.push({ code, message });
   };
 
-  const record = await registry.findFeedback(link.agentId, link.storeSigner, {
+  let record: FeedbackRecord | undefined;
+  if (link.feedbackIndex !== undefined && registry.readFeedback) {
+    const hinted = await registry.readFeedback(link.agentId, link.storeSigner, link.feedbackIndex);
+    if (hinted?.tag1 === ORDER_FEEDBACK_TAG && hinted.tag2 === link.paymentTxHash) record = hinted;
+  }
+  record ??= await registry.findFeedback(link.agentId, link.storeSigner, {
     tag1: ORDER_FEEDBACK_TAG,
     tag2: link.paymentTxHash,
   });

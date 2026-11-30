@@ -59,6 +59,8 @@ class FakeRegistry implements AgentRegistry {
   readonly reputation = new Map<number, { count: number; value: string }>();
   readonly written: Array<{ author: string; input: FeedbackInput }> = [];
   summaryReviewers: string[] | undefined;
+  /** How many times the store walked its earlier feedback looking for a record. */
+  lookups = 0;
   down = false;
   /** Errors thrown by the next calls to giveFeedback, in order. */
   failNext: Error[] = [];
@@ -87,6 +89,7 @@ class FakeRegistry implements AgentRegistry {
   }
   async findFeedback(agentId: number, author: string, match: { tag1?: string; tag2: string }) {
     this.check();
+    this.lookups += 1;
     const index = this.written.findIndex(
       (w) => w.author === author && w.input.agentId === agentId && w.input.tag2 === match.tag2,
     );
@@ -347,6 +350,11 @@ describe("feedback after a settled order", () => {
     });
   });
 
+  it("is written without walking the store's earlier feedback when it is the first attempt", async () => {
+    const { registry } = await settled();
+    expect(registry.lookups).toBe(0);
+  });
+
   it("is pointed to from the order's receipt, so a buyer knows where to look on the network", async () => {
     const { gate, orderId, receipt } = await settled();
     const response = await gate.fetch(
@@ -405,6 +413,8 @@ describe("feedback after a settled order", () => {
 
     await gate.agentFeedback?.process(new Date(Date.now() + retryDelayMs(1) + 1000));
     expect(registry.written).toHaveLength(1);
+    // A retry asks the registry first, in case the earlier attempt landed.
+    expect(registry.lookups).toBe(1);
     expect(gate.agentFeedback?.forOrder(orderId)).toMatchObject({ status: "sent", attempts: 2 });
   });
 

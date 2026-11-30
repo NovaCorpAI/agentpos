@@ -359,11 +359,15 @@ export class AgentFeedbackService {
     };
     try {
       // The registry is the source of truth: an earlier attempt may have landed after we
-      // stopped waiting for it, or before a crash.
-      const existing = await registry.findFeedback(job.agentId, signer.publicKey, {
-        tag1: ORDER_FEEDBACK_TAG,
-        tag2: job.paymentTxHash,
-      });
+      // stopped waiting for it, or before a crash. A first attempt has nothing to look for, so
+      // it skips the walk through the store's earlier feedback about this agent.
+      const existing =
+        job.attempts > 0
+          ? await registry.findFeedback(job.agentId, signer.publicKey, {
+              tag1: ORDER_FEEDBACK_TAG,
+              tag2: job.paymentTxHash,
+            })
+          : undefined;
       if (existing) {
         const sent = save({ status: "sent", feedbackIndex: existing.index, lastError: undefined });
         this.logger.info("feedback.already_on_chain", {
@@ -374,6 +378,9 @@ export class AgentFeedbackService {
         });
         return sent;
       }
+      // Written down before sending: if the process dies after the transaction leaves, the
+      // next run knows an attempt was made and asks the registry first.
+      save({ attempts: job.attempts + 1 });
       const written = await registry.giveFeedback(signer, {
         agentId: job.agentId,
         value: SETTLED_ORDER_VALUE,
