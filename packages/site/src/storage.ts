@@ -556,6 +556,35 @@ export class SiteStorage {
     return Number(result.changes) === 1;
   }
 
+  /**
+   * Records a payment and the order as it stands once paid, together or not at all. Returns
+   * false, and writes nothing, when that payment was already recorded. Without the single
+   * transaction a failure between the two writes left a payment with no paid order behind it,
+   * which no retry and no alert ever looked at.
+   */
+  recordPaymentWithOrder(order: Order, payment: PaymentRecord): boolean {
+    let fresh = false;
+    this.transaction(() => {
+      fresh = this.recordPayment(order.id, payment);
+      if (fresh) this.saveOrder(order);
+    });
+    return fresh;
+  }
+
+  /**
+   * Paid orders with no platform order and no hold, oldest first. Filtered in SQL: filtering
+   * after a "most recent N" limit made an old stuck order drop out of sight once N newer
+   * orders existed.
+   */
+  listStuckPaidOrders(limit: number): Order[] {
+    const rows = this.db
+      .prepare(
+        "select json from orders where status = 'paid' and json_extract(json, '$.externalOrderId') is null and json_extract(json, '$.hold') is null order by created_at asc limit ?",
+      )
+      .all(limit) as Row[];
+    return rows.map((r) => reviveOrder(r.json));
+  }
+
   getPayment(
     network: string,
     txHash: string,

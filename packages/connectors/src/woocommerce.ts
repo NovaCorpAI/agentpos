@@ -23,6 +23,8 @@ export interface WooCommerceConnectorOptions {
   fetchImpl?: typeof globalThis.fetch;
   /** Store currency; fetched from the API when omitted. */
   currency?: string;
+  /** How long the store gets to answer one request, in milliseconds. Default 20 s. */
+  timeoutMs?: number;
 }
 
 const wooProductSchema = z.object({
@@ -101,6 +103,18 @@ const wooOrderSchema = z.object({
   number: z.string().optional(),
 });
 
+/** An order as listed, with the two fields that say which AgentPOS payment created it. */
+const wooListedOrderSchema = z.object({
+  id: z.number(),
+  transaction_id: z.string().optional(),
+  meta_data: z.array(z.object({ key: z.string(), value: z.unknown() })).optional(),
+});
+
+/** How long the store gets to answer one request. */
+const DEFAULT_TIMEOUT_MS = 20_000;
+/** How far before the payment the search for an existing order starts. */
+const EXISTING_ORDER_WINDOW_MS = 10 * 60_000;
+
 export function stripHtml(html: string): string {
   return html
     .replace(/<[^>]+>/g, " ")
@@ -131,6 +145,7 @@ export class WooCommerceConnector implements OrderConnector {
   private readonly auth: string;
   private readonly fetchImpl: typeof globalThis.fetch;
   private currency: string | undefined;
+  private readonly timeoutMs: number;
 
   constructor(private readonly options: WooCommerceConnectorOptions) {
     const url = new URL(options.baseUrl);
@@ -147,6 +162,7 @@ export class WooCommerceConnector implements OrderConnector {
     this.auth = `Basic ${Buffer.from(`${options.consumerKey}:${options.consumerSecret}`).toString("base64")}`;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.currency = options.currency;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   private async request<T>(
@@ -165,13 +181,25 @@ export class WooCommerceConnector implements OrderConnector {
           ...(body ? { "content-type": "application/json" } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
+        // Without a deadline a store that stops answering holds the order, and the retry
+        // loop behind it, for as long as the socket stays open.
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (cause) {
-      throw new AgentPOSError("INTERNAL", "WooCommerce store unreachable", {
-        hint: "Check the store URL and that the sidecar can reach it.",
-        retryable: true,
-        cause,
-      });
+      const timedOut = cause instanceof Error && cause.name === "TimeoutError";
+      throw new AgentPOSError(
+        "INTERNAL",
+        timedOut
+          ? `WooCommerce did not answer in ${Math.round(this.timeoutMs / 1000)}s`
+          : "WooCommerce store unreachable",
+        {
+          hint: timedOut
+            ? "The store may still have applied the request. The next attempt looks for the order before creating it."
+            : "Check the store URL and that the sidecar can reach it.",
+          retryable: true,
+          cause,
+        },
+      );
     }
     const json: unknown = await res.json().catch(() => null);
     if (!res.ok) throw connectorHttpError("WooCommerce", res.status, json);
@@ -401,6 +429,41 @@ export class WooCommerceConnector implements OrderConnector {
     return { product_id: Number(externalId) };
   }
 
+  /**
+   * The WooCommerce order this payment already created, if there is one. A create that timed
+   * out, or whose answer was lost, may have gone through: without this look, the retry would
+   * create the same order again. WooCommerce cannot filter orders by meta, so it lists the
+   * orders made since shortly before the payment and matches the transaction id, or the
+   * AgentPOS order id it wrote in the meta.
+   */
+  private async findExistingOrder(input: PaidOrderInput): Promise<number | undefined> {
+    const paidAt = Date.parse(input.payment.ts);
+    const createdAt = Date.parse(input.createdAt);
+    const earliest = Math.min(
+      Number.isFinite(paidAt) ? paidAt : Date.now(),
+      Number.isFinite(createdAt) ? createdAt : Date.now(),
+    );
+    const after = new Date(earliest - EXISTING_ORDER_WINDOW_MS).toISOString();
+    for (let page = 1; page <= 5; page += 1) {
+      const orders = await this.request(
+        "GET",
+        `/orders?after=${encodeURIComponent(after)}&dates_are_gmt=true&per_page=100&page=${page}&orderby=date&order=desc`,
+        undefined,
+        z.array(wooListedOrderSchema),
+      );
+      const found = orders.find(
+        (order) =>
+          order.transaction_id === input.payment.txHash ||
+          order.meta_data?.some(
+            (meta) => meta.key === "_agentpos_order_id" && meta.value === input.orderId,
+          ),
+      );
+      if (found) return found.id;
+      if (orders.length < 100) break;
+    }
+    return undefined;
+  }
+
   async createOrder(input: PaidOrderInput): Promise<ConnectorOrderResult> {
     const missing = input.lines.filter((l) => !l.externalId);
     if (missing.length) {
@@ -481,6 +544,14 @@ export class WooCommerceConnector implements OrderConnector {
         { key: "_agentpos_rail", value: input.payment.rail ?? "org.x402.stellar" },
       ],
     };
+    // One payment, one order: if an earlier attempt already created it, use that one.
+    const existing = await this.findExistingOrder(input);
+    if (existing !== undefined) {
+      return {
+        externalOrderId: String(existing),
+        adminUrl: `${this.base}/wp-admin/post.php?post=${existing}&action=edit`,
+      };
+    }
     const order = await this.request("POST", "/orders", body, wooOrderSchema);
     return {
       externalOrderId: String(order.id),
