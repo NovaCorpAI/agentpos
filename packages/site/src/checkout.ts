@@ -48,6 +48,7 @@ export interface AlertEvent {
     | "SETTLEMENT_FAILED"
     | "RETRY_LOOP_STALLED"
     | "PAYMENT_WITHOUT_ORDER"
+    | "DUPLICATE_PAYMENT"
     | "PAYMENT_DECLINED";
   message: string;
   details: Record<string, unknown>;
@@ -745,6 +746,51 @@ export class CheckoutService {
     };
   }
 
+  /** The order of a cart that has already been paid, if there is one. */
+  paidOrderForCart(cartId: string): Order | undefined {
+    const order = this.opts.storage.getOrderByCart(cartId);
+    return order?.payment ? order : undefined;
+  }
+
+  /**
+   * A payment settled and the store could not record it (the database refused the write, for
+   * example). The money is in the merchant's wallet with no paid order behind it. This is the
+   * one case that must reach a person: it alerts with the transaction hash, and marks the order
+   * so the lifecycle sweep does not write it off as an expired quote.
+   */
+  async reportUnrecordedSettlement(cartId: string, txHash: string, reason: string): Promise<void> {
+    this.logger.error("settlement.unrecorded", { cartId, txHash, reason });
+    let orderId: string | undefined;
+    try {
+      const order = this.opts.storage.getOrderByCart(cartId);
+      orderId = order?.id;
+      if (order && !order.payment && !order.hold) {
+        this.opts.storage.saveOrder({
+          ...order,
+          hold: {
+            reason: "SETTLEMENT_UNRECORDED",
+            details: { txHash, reason },
+            at: new Date().toISOString(),
+          },
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      // The database may be the very thing that is failing; the alert still goes out.
+      this.logger.error("settlement.unrecorded_mark_failed", {
+        cartId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    await this.raise({
+      severity: "critical",
+      code: "PAYMENT_WITHOUT_ORDER",
+      message:
+        "A payment settled and could not be recorded; the money arrived and no order was created",
+      details: { cartId, orderId, txHash, reason },
+    });
+  }
+
   /** Called from the protected checkout handler after verify, before settle. Idempotent per cart. */
   beginOrder(cartId: string): Order {
     const existing = this.opts.storage.getOrderByCart(cartId);
@@ -795,26 +841,81 @@ export class CheckoutService {
       ...(receipt.payer ? { payer: receipt.payer } : {}),
       ts: new Date().toISOString(),
     };
-    const fresh = this.opts.storage.recordPayment(order.id, payment);
-    if (!fresh) {
-      log.warn("payment.duplicate_ignored");
-      return this.opts.storage.getOrder(order.id) as Order;
+
+    // A second, different payment for an order that is already paid. The order is left exactly
+    // as it was: the first payment stands, nothing is pushed again, and the merchant is told to
+    // refund the second one. It is still recorded, so the same hash can never pay another cart.
+    if (order.payment && order.payment.txHash !== payment.txHash) {
+      if (!this.opts.storage.recordPayment(order.id, payment)) {
+        log.warn("payment.duplicate_ignored");
+        return order;
+      }
+      this.receipts?.append({
+        ...this.receiptContext(order),
+        event: "order.held",
+        at: new Date().toISOString(),
+        discrepancy: {
+          duplicatePayment: {
+            txHash: payment.txHash,
+            network: payment.network,
+            amountMinor: payment.amountMinor.toString(),
+            ...(payment.payer ? { payer: payment.payer } : {}),
+          },
+        },
+      });
+      await this.raise({
+        severity: "critical",
+        code: "DUPLICATE_PAYMENT",
+        message:
+          "A second payment settled for an order that was already paid; the order is unchanged and the second payment must be refunded",
+        details: {
+          orderId: order.id,
+          cartId,
+          firstTxHash: order.payment.txHash,
+          secondTxHash: payment.txHash,
+          amountMinor: payment.amountMinor.toString(),
+          payer: payment.payer,
+        },
+      });
+      return order;
     }
 
     const mismatch = settled ? this.mismatch(order.quote, settled, receipt) : [];
+    const at = new Date().toISOString();
+    const next: Order =
+      mismatch.length > 0
+        ? {
+            ...order,
+            status: "paid",
+            payment,
+            hold: { reason: "PAYMENT_MISMATCH", details: { mismatch }, at },
+            updatedAt: at,
+          }
+        : { ...order, status: "paid", payment, updatedAt: at };
+
+    // The payment and the paid order are written together or not at all.
+    if (!this.opts.storage.recordPaymentWithOrder(next, payment)) {
+      const current = this.opts.storage.getOrder(order.id) as Order;
+      const recorded = this.opts.storage.getPayment(payment.network, payment.txHash);
+      // The payment is on record for this order, and the order never became paid: an earlier
+      // run died between the two writes. Finish what it started instead of ignoring it.
+      if (
+        current.status !== "pending_payment" ||
+        current.payment ||
+        recorded?.orderId !== order.id
+      ) {
+        log.warn("payment.duplicate_ignored");
+        return current;
+      }
+      this.opts.storage.saveOrder(next);
+      log.warn("payment.recovered");
+    }
+
     if (mismatch.length > 0) {
-      const held: Order = {
-        ...order,
-        status: "paid",
-        payment,
-        hold: { reason: "PAYMENT_MISMATCH", details: { mismatch }, at: new Date().toISOString() },
-        updatedAt: new Date().toISOString(),
-      };
-      this.opts.storage.saveOrder(held);
       // The store was paid something it did not quote. Record it before alerting: this is
       // precisely the case a merchant will later have to account for.
       this.receipts?.append({
-        ...this.receiptContext(held),
+        ...this.receiptContext(next),
         event: "order.held",
         at: new Date().toISOString(),
         discrepancy: { mismatch },
@@ -826,11 +927,10 @@ export class CheckoutService {
           "Settled payment does not match the quoted terms; order on hold, platform order NOT created",
         details: { orderId: order.id, cartId, txHash: receipt.txHash, mismatch },
       });
-      return held;
+      return next;
     }
 
-    const paid: Order = { ...order, status: "paid", payment, updatedAt: new Date().toISOString() };
-    this.opts.storage.saveOrder(paid);
+    const paid = next;
     log.info("payment.settled", { amount: payment.amountMinor, payer: payment.payer });
     const final = await this.pushToConnector(paid);
     // One receipt per settled order, written after the platform order so the receipt names it.
@@ -997,9 +1097,7 @@ export class CheckoutService {
 
   /** Orders that are paid, not on hold, and still without a platform order. */
   stuckOrders(): Order[] {
-    return this.opts.storage
-      .listOrders({ status: "paid", limit: 500 })
-      .filter((o) => !o.externalOrderId && !o.hold);
+    return this.opts.storage.listStuckPaidOrders(500);
   }
 
   /**
@@ -1134,7 +1232,8 @@ export class CheckoutService {
       if (result.status !== order.status) moved.push(result);
     }
     for (const order of this.opts.storage.listExpiredPendingOrders(now, batch)) {
-      if (order.payment || this.opts.storage.hasPaymentForOrder(order.id)) continue;
+      // A hold means a person has to look at it (a settlement that could not be recorded).
+      if (order.payment || order.hold || this.opts.storage.hasPaymentForOrder(order.id)) continue;
       moved.push(this.transition(order, "expired", { reason: "cart_expired" }));
     }
     return moved;

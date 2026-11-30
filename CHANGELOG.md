@@ -12,6 +12,20 @@ All public packages share one version. Dates are the day the tag was pushed.
   to the store now have a 20 second limit (`timeoutMs`).
 - Store, fix: one push per order at a time, and one retry pass at a time. A slow platform got
   the same order posted by the settlement, the retry worker and a manual retry.
+- Store, fix: a cart is paid once. A request to pay a cart that is already paid gets
+  `CART_ALREADY_PAID` with the existing order instead of a new 402, and a second signed payment
+  that arrives while the first is being settled gets `PAYMENT_IN_PROGRESS`. Before, a retry
+  after a lost response was charged again, silently.
+- Store, fix: if a second payment settles for a paid order anyway, the order is left as it
+  was and `DUPLICATE_PAYMENT` (critical) asks the merchant to refund it. It used to overwrite
+  the first payment.
+- Store, fix: a payment and its paid order are written in one transaction, and an order left
+  with a recorded payment and no paid status is finished on the next callback.
+- Store, fix: a payment that settled and could not be recorded raises `PAYMENT_WITHOUT_ORDER`
+  with the transaction hash and is never swept as an expired quote. It was only a log line.
+- Store, fix: the retry loop finds orders waiting for the platform oldest first, in SQL. With
+  more than 500 newer paid orders, an older stuck one dropped out of the retries and of
+  `/health`.
 
 ## 0.1.9 (2026-11-30)
 
