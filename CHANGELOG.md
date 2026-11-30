@@ -51,6 +51,7 @@ All public packages share one version. Dates are the day the tag was pushed.
 - CI: a merge to `main` no longer cancels the run of the merge before it, and the testnet jobs
   fail on `main` when the facilitator key is missing instead of ending green untested.
 - Store: `agentpos backup` copies the receipt signing key next to the database.
+- CI: every GitHub Action is pinned to a commit, and the gitleaks image to a digest.
 - Store: a payment that settled on Stellar while the store died before recording it is now
   noticed. The store reads from Horizon what the wallet in `payTo` received and raises
   `PAYMENT_WITHOUT_ORDER` for money with no order behind it, as extra networks already did.
