@@ -496,6 +496,29 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
           receiptsBaseUrl: `${siteUrl}${base}`,
           siteUrl,
           logger,
+          onAttention: (job, hint) => {
+            void Promise.resolve(
+              deps.alert?.({
+                severity: "warning",
+                code: "FEEDBACK_NOT_WRITTEN",
+                message:
+                  job.status === "failed"
+                    ? "A feedback record for a settled order could not be written and will not be retried"
+                    : "A feedback record for a settled order keeps failing and is still being retried",
+                details: {
+                  orderId: job.orderId,
+                  agentId: job.agentId,
+                  paymentTxHash: job.paymentTxHash,
+                  status: job.status,
+                  attempts: job.attempts,
+                  author: job.author,
+                  error: job.lastError,
+                  hint,
+                },
+                at: new Date().toISOString(),
+              }),
+            ).catch(() => undefined);
+          },
         })
       : undefined;
   if (agentFeedback) {
@@ -938,6 +961,11 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
             }
           : {}),
         orders: { stuck },
+        // Feedback owed to the agent registry. It never makes the store unhealthy: an order
+        // is complete without it. It is here so a growing number is seen.
+        ...(agentFeedback
+          ? { agentFeedback: { author: agentFeedback.author, ...agentFeedback.counts() } }
+          : {}),
         // The key third parties check this store's receipts against (M4).
         ...(receipts
           ? { receipts: { signer: receipts.signer, chainHeight: receipts.head()?.body.seq ?? 0 } }

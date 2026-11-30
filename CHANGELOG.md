@@ -39,6 +39,11 @@ All public packages share one version. Dates are the day the tag was pushed.
 - Store, fix: the retry loop finds orders waiting for the platform oldest first, in SQL. With
   more than 500 newer paid orders, an older stuck one dropped out of the retries and of
   `/health`.
+- Store: a background job that fails three times in a row raises `BACKGROUND_JOB_FAILING`, and
+  feedback that cannot be written raises `FEEDBACK_NOT_WRITTEN`. They were log lines only.
+  `/health` reports the feedback queue.
+- Store, fix: the alert webhook is tried three times, and an answer that is not 2xx counts as a
+  failure. One lost request used to lose the alert.
 - Release: the workflow publishes only a commit of `main` whose CI run is green, and waits for
   it. 0.1.8 and 0.1.9 were tagged seconds after merging, before the testnet jobs had reported.
 - Release: `release:check --registry` refuses to start when a public package is not on npm yet,
