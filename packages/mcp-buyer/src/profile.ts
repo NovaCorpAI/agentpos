@@ -82,7 +82,28 @@ export const profileSchema = z.object({
 export type ProfileJson = z.input<typeof profileSchema>;
 export type Profile = z.output<typeof profileSchema>;
 
+/** Profile names and cart ids end up in file names. They are never allowed to be paths. */
+const PROFILE_NAME = /^[a-z0-9-]{1,64}$/;
+const CART_ID = /^[A-Za-z0-9_-]{1,96}$/;
+
+export function assertProfileName(name: string): void {
+  if (!PROFILE_NAME.test(name)) {
+    throw new AgentPOSError("CONFIG_INVALID", "That is not a profile name", {
+      hint: "Profile names use lowercase letters, digits and hyphens.",
+    });
+  }
+}
+
+export function assertCartId(cartId: string): void {
+  if (!CART_ID.test(cartId)) {
+    throw new AgentPOSError("CART_NOT_FOUND", "That is not a cart id", {
+      hint: "Use the cartId returned by create_cart.",
+    });
+  }
+}
+
 export function profilePath(name: string): string {
+  assertProfileName(name);
   return join(profilesDir(), `${name}.json`);
 }
 
@@ -141,7 +162,27 @@ export function listProfiles(): Profile[] {
 // --- out-of-band human approvals -------------------------------------------
 
 function approvalsDir(profile: string): string {
+  assertProfileName(profile);
   return join(profilesDir(), `${profile}.approvals`);
+}
+
+function approvalFile(profile: string, cartId: string): string {
+  assertCartId(cartId);
+  return join(approvalsDir(profile), `${cartId}.json`);
+}
+
+/**
+ * True when the approval on file is for exactly these terms. A person approves a cart at a
+ * site for an amount; the same cart id at another site, or at another total, is a different
+ * purchase and needs its own approval.
+ */
+export function approvalCovers(
+  approval: PendingApproval | undefined,
+  terms: { site: string; amount: string },
+): boolean {
+  return Boolean(
+    approval?.approvedAt && approval.site === terms.site && approval.amount === terms.amount,
+  );
 }
 
 export interface PendingApproval {
@@ -160,8 +201,17 @@ export interface PendingApproval {
 
 export function requestApproval(profile: string, pending: PendingApproval): void {
   mkdirSync(approvalsDir(profile), { recursive: true });
-  const file = join(approvalsDir(profile), `${pending.cartId}.json`);
-  if (!existsSync(file)) writeFileSync(file, `${JSON.stringify(pending, null, 2)}\n`);
+  const file = approvalFile(profile, pending.cartId);
+  const current = getApproval(profile, pending.cartId);
+  // Same terms as what is already waiting (or already approved): leave it alone. Different
+  // terms: what the person sees and approves must be what will be paid, so the request is
+  // written again and any approval of the old terms is gone.
+  if (current && current.site === pending.site && current.amount === pending.amount) return;
+  const declinedOn = current?.declinedOn;
+  writeFileSync(
+    file,
+    `${JSON.stringify({ ...pending, ...(declinedOn ? { declinedOn } : {}) }, null, 2)}\n`,
+  );
 }
 
 /**
@@ -174,14 +224,14 @@ export function recordDecline(profile: string, pending: PendingApproval, network
   const declinedOn = [...new Set([...(current.declinedOn ?? []), network])];
   const { approvedAt: _withdrawn, ...rest } = current;
   writeFileSync(
-    join(approvalsDir(profile), `${pending.cartId}.json`),
+    approvalFile(profile, pending.cartId),
     `${JSON.stringify({ ...rest, declinedOn }, null, 2)}
 `,
   );
 }
 
 export function getApproval(profile: string, cartId: string): PendingApproval | undefined {
-  const file = join(approvalsDir(profile), `${cartId}.json`);
+  const file = approvalFile(profile, cartId);
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as PendingApproval) : undefined;
 }
 
@@ -193,10 +243,7 @@ export function approve(profile: string, cartId: string): PendingApproval {
     });
   }
   const approved = { ...pending, approvedAt: new Date().toISOString() };
-  writeFileSync(
-    join(approvalsDir(profile), `${cartId}.json`),
-    `${JSON.stringify(approved, null, 2)}\n`,
-  );
+  writeFileSync(approvalFile(profile, cartId), `${JSON.stringify(approved, null, 2)}\n`);
   return approved;
 }
 
@@ -210,6 +257,6 @@ export function listPending(profile: string): PendingApproval[] {
 }
 
 export function clearApproval(profile: string, cartId: string): void {
-  const file = join(approvalsDir(profile), `${cartId}.json`);
+  const file = approvalFile(profile, cartId);
   if (existsSync(file)) unlinkSync(file);
 }

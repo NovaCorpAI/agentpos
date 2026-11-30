@@ -13,7 +13,7 @@ import {
 } from "@agentpos/core";
 import { BuyerService } from "./buyer.js";
 import type { BuyerDeps } from "./buyer.js";
-import { listProfiles, loadProfileWithWarnings } from "./profile.js";
+import { loadProfileWithWarnings } from "./profile.js";
 
 function ok(payload: unknown) {
   return {
@@ -42,42 +42,52 @@ export interface BuyerServerOptions {
 }
 
 export function buildBuyerServer(options: BuyerServerOptions): McpServer {
-  const buyers = new Map<string, BuyerService>();
+  // The server speaks for ONE profile: the one the human started it with. The profile decides
+  // the mandate and the key that signs, so it is never something a tool call can choose.
+  const bound = options.defaultProfile;
+  let fromFactory: BuyerService | undefined;
+  let warned = false;
   const buyer = (name?: string): BuyerService => {
-    const key = name ?? options.defaultProfile;
-    let b = buyers.get(key);
-    if (!b) {
-      if (options.buyerFactory) {
-        b = options.buyerFactory(key);
-      } else {
-        const loaded = loadProfileWithWarnings(key);
-        // stderr, never stdout: stdout is the MCP transport. The human running the server sees
-        // why their profile now refuses everything.
-        for (const w of loaded.warnings)
-          console.error(`[agentpos-buyer] ${w.code}: ${w.message} ${w.hint}`);
-        b = new BuyerService({ profile: loaded.profile, ...(options.depsOverrides ?? {}) });
-      }
-      buyers.set(key, b);
+    if (name !== undefined && name !== bound) {
+      throw new AgentPOSError("CONFIG_INVALID", `This server is bound to profile '${bound}'`, {
+        hint: "The profile is chosen by the human who starts the server (`agentpos-buyer serve --profile <name>`). A tool call cannot change it.",
+      });
     }
-    return b;
+    if (options.buyerFactory) {
+      fromFactory ??= options.buyerFactory(bound);
+      return fromFactory;
+    }
+    // Read from disk on every call: a mandate the human just tightened governs the very next
+    // purchase, not the next restart.
+    const loaded = loadProfileWithWarnings(bound);
+    if (!warned) {
+      warned = true;
+      // stderr, never stdout: stdout is the MCP transport. The human running the server sees
+      // why their profile now refuses everything.
+      for (const w of loaded.warnings)
+        console.error(`[agentpos-buyer] ${w.code}: ${w.message} ${w.hint}`);
+    }
+    return new BuyerService({ profile: loaded.profile, ...(options.depsOverrides ?? {}) });
   };
 
   const server = new McpServer({ name: "agentpos-buyer", version: "0.1.0" });
   const profileArg = {
-    profile: z.string().optional().describe("Buyer profile name; defaults to the server's profile"),
+    profile: z
+      .string()
+      .optional()
+      .describe("Omit it. The server is bound to one profile; any other name is refused."),
   };
 
   server.registerTool(
     "list_profiles",
     {
       title: "List profiles",
-      description:
-        "Buyer profiles available on this machine, with their mandate limits (read-only).",
+      description: "The profile this server is bound to, with its mandate limits (read-only).",
       inputSchema: {},
     },
     async () => {
       try {
-        const profiles = options.buyerFactory ? [buyer().profile] : listProfiles();
+        const profiles = [buyer().profile];
         return ok({
           profiles: profiles.map((p) => ({
             name: p.name,

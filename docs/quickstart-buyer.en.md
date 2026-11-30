@@ -80,6 +80,31 @@ npx @agentpos/mcp-buyer pending            # carts waiting for you
 npx @agentpos/mcp-buyer approve <cartId>   # then tell the agent to try again
 ```
 
+An approval is for the purchase you saw: that cart, at that store, for that total. If the total
+changes before the agent pays, the old approval no longer counts and the cart shows up under
+`pending` again with the new amount.
+
+### What the limits count
+
+The period limit counts an amount from the moment the agent is about to pay, not after the
+store confirms. Two purchases at the same moment cannot both pass the same limit, and a store
+that takes a payment and then answers with an error cannot make the agent's count fall short.
+
+One case needs you. If a signed payment left your machine and the store never confirmed it, the
+agent cannot know whether the money moved, so the amount **stays counted** and shows up as
+`UNRESOLVED`:
+
+```bash
+npx @agentpos/mcp-buyer log                 # payments, and any unresolved one with its id
+npx @agentpos/mcp-buyer log void <id>       # after you checked the wallet and nothing moved
+```
+
+If the money did move, leave it: it is counted correctly, and the store owes you an order.
+
+The MCP server works with one profile, the one you start it with (`--profile`). The agent
+cannot switch to another profile from a tool call, and a mandate you edit applies to the next
+purchase without restarting the server.
+
 ## 4. Funding
 
 **Testnet (free).** `init` calls friendbot for test XLM. For test USDC use

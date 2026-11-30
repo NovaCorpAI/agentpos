@@ -83,6 +83,32 @@ npx @agentpos/mcp-buyer pending            # carritos esperando tu decisión
 npx @agentpos/mcp-buyer approve <cartId>   # después, dile al agente que lo intente de nuevo
 ```
 
+Una aprobación vale para la compra que viste: ese carro, en esa tienda, por ese total. Si el
+total cambia antes de que el agente pague, la aprobación anterior deja de contar y el carro
+vuelve a aparecer en `pending` con el monto nuevo.
+
+### Qué cuentan los límites
+
+El límite por período cuenta un monto desde el momento en que el agente está por pagar, no
+después de que la tienda confirma. Dos compras al mismo tiempo no pueden pasar ambas el mismo
+límite, y una tienda que cobra y después responde con un error no puede hacer que la cuenta del
+agente quede corta.
+
+Hay un caso que te necesita. Si un pago firmado salió de tu equipo y la tienda nunca lo
+confirmó, el agente no puede saber si el dinero se movió, así que el monto **sigue contando** y
+aparece como `UNRESOLVED`:
+
+```bash
+npx @agentpos/mcp-buyer log                 # los pagos, y cualquiera sin resolver con su id
+npx @agentpos/mcp-buyer log void <id>       # después de revisar la wallet y ver que nada se movió
+```
+
+Si el dinero sí se movió, déjalo: está bien contado, y la tienda te debe una orden.
+
+El servidor MCP trabaja con un solo perfil, el que le das al iniciarlo (`--profile`). El agente
+no puede cambiarse a otro perfil desde una llamada, y un mandato que editas rige desde la
+siguiente compra, sin reiniciar el servidor.
+
 ## 4. Fondear
 
 **Testnet (gratis).** `init` llama a friendbot y consigue XLM de prueba. Para USDC de prueba usa

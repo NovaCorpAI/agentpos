@@ -481,11 +481,10 @@ export function createBuyerFetch(
   signer: SignerProvider,
   limits: BuyerLimits,
   extensions: ReadonlyArray<BuyerNetworkExtension> = [],
+  /** The fetch every request goes out through. A caller passes its own to see what was sent. */
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
 ): typeof globalThis.fetch {
-  return wrapFetchWithPayment(
-    globalThis.fetch,
-    createBuyerClient(config, signer, limits, extensions),
-  );
+  return wrapFetchWithPayment(fetchImpl, createBuyerClient(config, signer, limits, extensions));
 }
 
 /**
@@ -498,12 +497,14 @@ export function createContractAccountBuyerFetch(
   payer: ContractAccountPayer,
   limits: BuyerLimits,
   extensions: ReadonlyArray<BuyerNetworkExtension> = [],
+  /** The fetch every request goes out through. A caller passes its own to see what was sent. */
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
 ): typeof globalThis.fetch {
   const scheme = createContractAccountScheme({
     ...payer,
     ...(payer.rpcUrl === undefined && config.rpcUrl ? { rpcUrl: config.rpcUrl } : {}),
   });
-  return wrapFetchWithPayment(globalThis.fetch, buyerClientFor(config, scheme, limits, extensions));
+  return wrapFetchWithPayment(fetchImpl, buyerClientFor(config, scheme, limits, extensions));
 }
 
 /** Decodes the PAYMENT-RESPONSE header of a paid response into a receipt. */
