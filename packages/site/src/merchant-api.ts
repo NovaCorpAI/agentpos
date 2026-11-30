@@ -20,7 +20,7 @@
  * bridge: without `MERCHANT_API_TOKEN` the paths do not exist at all.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { ADAPTER_VERSION, AgentPOSError } from "@agentpos/core";
 import type { CoreConfig, FacilitatorHealth, Logger, Order, OrderStatus } from "@agentpos/core";
 import { ORDER_STATUSES, formatUsdc, usdc } from "@agentpos/core";
@@ -30,7 +30,7 @@ import { orderView } from "./app.js";
 import type { CheckoutService } from "./checkout.js";
 import type { SiteConfig } from "./config.js";
 import { buildReconciliationCsv, railOf } from "./export.js";
-import { clientIp, rateLimit } from "./ratelimit.js";
+import { clientIp as defaultClientIp, rateLimit } from "./ratelimit.js";
 import type { TokenBucketLimiter } from "./ratelimit.js";
 import type { SiteStorage } from "./storage.js";
 
@@ -59,6 +59,8 @@ export interface MerchantApiDeps {
     pool: Array<Record<string, unknown>>;
   }>;
   limiter: TokenBucketLimiter;
+  /** Who is calling, for the limit. Defaults to one proxy in front. */
+  clientIp?: (c: Context) => string;
   logger: Logger;
 }
 
@@ -146,7 +148,9 @@ function encodeCursor(value: Record<string, string | number>): string {
 function decodeCursor(raw: string | undefined): Record<string, unknown> | undefined {
   if (raw === undefined || raw === "") return undefined;
   try {
-    const parsed: unknown = JSON.parse(Buffer.from(raw.slice(0, 256), "base64url").toString("utf8"));
+    const parsed: unknown = JSON.parse(
+      Buffer.from(raw.slice(0, 256), "base64url").toString("utf8"),
+    );
     if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }
@@ -227,7 +231,7 @@ export function registerMerchantApi(app: Hono, deps: MerchantApiDeps): void {
   const tokenHash = createHash("sha256").update(deps.token, "utf8").digest("hex").slice(0, 8);
 
   // Rate limit before auth: a wrong token still spends the caller's budget.
-  app.use(`${prefix}/*`, rateLimit(deps.limiter, clientIp, "merchant API"));
+  app.use(`${prefix}/*`, rateLimit(deps.limiter, deps.clientIp ?? defaultClientIp, "merchant API"));
   app.use(`${prefix}/*`, async (c, next) => {
     const header = c.req.header("authorization") ?? "";
     const presented = Buffer.from(
@@ -260,10 +264,18 @@ export function registerMerchantApi(app: Hono, deps: MerchantApiDeps): void {
   // the Cloud can sync incrementally: keep the last nextCursor and ask again later.
   app.get(`${prefix}/orders`, (c) => {
     const rawStatus = c.req.query("status");
-    if (rawStatus !== undefined && rawStatus !== "" && !(ORDER_STATUSES as readonly string[]).includes(rawStatus)) {
-      throw new AgentPOSError("CONFIG_INVALID", `Unknown order status '${rawStatus.slice(0, 32)}'`, {
-        hint: `Use one of: ${ORDER_STATUSES.join(", ")}.`,
-      });
+    if (
+      rawStatus !== undefined &&
+      rawStatus !== "" &&
+      !(ORDER_STATUSES as readonly string[]).includes(rawStatus)
+    ) {
+      throw new AgentPOSError(
+        "CONFIG_INVALID",
+        `Unknown order status '${rawStatus.slice(0, 32)}'`,
+        {
+          hint: `Use one of: ${ORDER_STATUSES.join(", ")}.`,
+        },
+      );
     }
     const status = rawStatus === "" ? undefined : (rawStatus as OrderStatus | undefined);
     const since = parseBound(c.req.query("from"), "from");
@@ -317,7 +329,8 @@ export function registerMerchantApi(app: Hono, deps: MerchantApiDeps): void {
       MAX_RECEIPT_PAGE_LIMIT,
     );
     const cursor = decodeCursor(c.req.query("cursor"));
-    const afterSeq = cursor && typeof cursor.s === "number" && Number.isInteger(cursor.s) ? cursor.s : 0;
+    const afterSeq =
+      cursor && typeof cursor.s === "number" && Number.isInteger(cursor.s) ? cursor.s : 0;
     const rows = storage.listReceiptsAfterSeq(afterSeq, limit + 1);
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];

@@ -141,9 +141,11 @@ hour without an order it escalates to `RETRY_LOOP_STALLED`.
 
 ## Money received with no order: PAYMENT_WITHOUT_ORDER
 
-Only on a store that also takes payments on another network (Arc, for example) whose rail brings
-a payment watcher. Every 5 minutes AgentPOS reads what your wallet received on that network and
-compares it with the payments it recorded. A transfer still unmatched after 2 minutes raises
+Every 5 minutes AgentPOS reads what your wallet received and compares it with the payments it
+recorded: on Stellar, from Horizon, and on any other network the store takes (Arc, for example)
+through the watcher its rail brings. It remembers where it stopped and what is still unmatched,
+so a restart does not skip what arrived while the store was down. To turn it off for a wallet
+that also receives money unrelated to the store, set `"reconcile": { "ownNetwork": false }`. A transfer still unmatched after 2 minutes raises
 `PAYMENT_WITHOUT_ORDER` (critical), once per transaction, with the network, the hash, the payer,
 the amount and `candidateOrders`: orders still waiting for payment with the same total.
 
@@ -153,8 +155,9 @@ the amount and `candidateOrders`: orders still waiting for payment with the same
 3. If it matches no order, it may be unrelated income to that wallet (a transfer you made
    yourself, for instance). If it came from a buyer, refund it. A wallet used only for the store
    keeps this alert meaningful.
-4. `/agentpos/health` shows the count under `networks[].reconciliation.paymentsWithoutOrder`, and
-   `error` when the last pass could not read the chain.
+4. `/agentpos/health` shows the count under `reconciliation.paymentsWithoutOrder` for Stellar and
+   under `networks[].reconciliation` for the others, and `error` when the last pass could not
+   read the chain. A payment already reported is dropped from the count after a week.
 
 ## A payment settled and could not be recorded
 

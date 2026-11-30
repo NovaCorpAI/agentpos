@@ -33,8 +33,9 @@ backoff (30 s, 1 m, 2 m, ... hasta 30 m).
 
 ## PAYMENT_WITHOUT_ORDER (crítica)
 
-Qué pasó: en una red extra con vigilante de pagos (Arc), la billetera del comercio recibió una
-transferencia que la tienda no registró como pago de ninguna orden, y siguió así más de 2 minutos.
+Qué pasó: la billetera del comercio recibió una transferencia que la tienda no registró como
+pago de ninguna orden, y siguió así más de 2 minutos. La tienda revisa cada 5 minutos lo que
+llegó, en Stellar (desde Horizon) y en las redes extra con vigilante de pagos (Arc).
 Caso típico: el facilitador liquidó y el sidecar cayó antes de guardar el hash.
 
 1. Abrir `details.txHash` en el explorador de la red (`details.network`).

@@ -133,6 +133,12 @@ export const siteConfigSchema = z.object({
       feedback: z.boolean().default(true),
     })
     .default({ enabled: false, feedback: true }),
+  /**
+   * Watches the wallet in `payTo` on the store's own network and reports money that arrived
+   * with no order behind it (a payment that settled while the store was down). Read-only. On
+   * by default; turn it off for a wallet that also receives payments unrelated to the store.
+   */
+  reconcile: z.object({ ownNetwork: z.boolean().default(true) }).default({ ownNetwork: true }),
   /** G1: per-minute limits. Agents burst, so allow a small burst on top of the sustained rate. */
   rateLimit: z
     .object({
@@ -142,6 +148,12 @@ export const siteConfigSchema = z.object({
       /** Merchant API reads (per IP). The Cloud polls; 120/min covers a tight sync loop. */
       merchantApiPerMinute: z.number().int().min(1).default(120),
       burst: z.number().int().min(0).default(20),
+      /**
+       * How many proxies you run in front of the sidecar. The caller's address is read from
+       * `X-Forwarded-For` counting that many entries from the right. 1 for one reverse proxy
+       * (the usual setup), 2 with a CDN in front of it, 0 when the sidecar is reached directly.
+       */
+      proxyHops: z.number().int().min(0).max(5).default(1),
     })
     .default({
       cartPerMinutePerIp: 60,
@@ -149,6 +161,7 @@ export const siteConfigSchema = z.object({
       checkoutAttemptsPerCart: 10,
       merchantApiPerMinute: 120,
       burst: 20,
+      proxyHops: 1,
     }),
 });
 
