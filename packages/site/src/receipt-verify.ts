@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { AgentPOSError } from "@agentpos/core";
 import { verifyPaymentOnChain, verifyReceipt } from "@agentpos/receipts";
 import type { OnChainResult, Receipt, VerificationIssue } from "@agentpos/receipts";
-import { Stellar8004, verifyReceiptFeedback } from "@agentpos/stellar8004";
+import { Stellar8004, Stellar8004Error, verifyReceiptFeedback } from "@agentpos/stellar8004";
 import type { FeedbackReader, ReceiptLinkResult } from "@agentpos/stellar8004";
 
 /** Where a store says its feedback for a receipt lives. Untrusted: it only says where to look. */
@@ -273,32 +273,45 @@ export async function verifyEvidence(
       reason: `the store reports its feedback for this order as '${pointer.status}': not on the registry yet`,
     };
   } else {
-    const registry = options.registryFor
-      ? options.registryFor(payment.network)
-      : new Stellar8004({ network: payment.network, rpcUrl: options.rpcUrl });
-    const link = await verifyReceiptFeedback(registry, {
-      receiptHash: settled.hash,
-      storeSigner: settled.body.store.signer,
-      agentId,
-      paymentTxHash: payment.txHash,
-      feedbackTxHash: feedbackTx,
-      feedbackIndex: pointer?.index,
-    });
-    const agentKey = settled.body.agent?.agentKey;
-    report.feedback = {
-      checked: true,
-      network: payment.network,
-      agentId,
-      author: settled.body.store.signer,
-      ...(feedbackTx ? { txHash: feedbackTx } : {}),
-      level: link.level,
-      issues: link.issues,
-      ...(link.record ? { index: link.record.index } : {}),
-      ...(agentKey ? { agentKeyControlsAgent: await registry.controls(agentKey, agentId) } : {}),
-    };
-    // A store that pointed at feedback, or a caller that asked for it, gets held to it. The
-    // receipt hash is the proof: a record that only matches the payment is not enough.
-    feedbackOk = link.level === "receipt-hash";
+    try {
+      const registry = options.registryFor
+        ? options.registryFor(payment.network)
+        : new Stellar8004({ network: payment.network, rpcUrl: options.rpcUrl });
+      const link = await verifyReceiptFeedback(registry, {
+        receiptHash: settled.hash,
+        storeSigner: settled.body.store.signer,
+        agentId,
+        paymentTxHash: payment.txHash,
+        feedbackTxHash: feedbackTx,
+        feedbackIndex: pointer?.index,
+      });
+      const agentKey = settled.body.agent?.agentKey;
+      report.feedback = {
+        checked: true,
+        network: payment.network,
+        agentId,
+        author: settled.body.store.signer,
+        ...(feedbackTx ? { txHash: feedbackTx } : {}),
+        level: link.level,
+        issues: link.issues,
+        ...(link.record ? { index: link.record.index } : {}),
+        ...(agentKey ? { agentKeyControlsAgent: await registry.controls(agentKey, agentId) } : {}),
+      };
+      // A store that pointed at feedback, or a caller that asked for it, gets held to it. The
+      // receipt hash is the proof: a record that only matches the payment is not enough.
+      feedbackOk = link.level === "receipt-hash";
+    } catch (error) {
+      if (!(error instanceof Stellar8004Error)) throw error;
+      // The registry could not be asked. That is "unknown", never "invalid": the report says
+      // why, and it does not pass, because nothing was confirmed.
+      report.feedback = {
+        checked: false,
+        network: payment.network,
+        agentId,
+        reason: `the registry could not be read (${error.code}): ${error.message}. ${error.hint}`,
+      };
+      feedbackOk = false;
+    }
   }
 
   report.ok = offlineOk && onChain.confirmed && feedbackOk;

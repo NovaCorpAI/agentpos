@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
 import { MemoryReceiptStore, ReceiptChain } from "@agentpos/receipts";
 import type { Receipt, ReceiptDraft } from "@agentpos/receipts";
-import { ORDER_FEEDBACK_TAG } from "@agentpos/stellar8004";
+import { ORDER_FEEDBACK_TAG, Stellar8004Error } from "@agentpos/stellar8004";
 import type { FeedbackCall, TransactionLookup } from "@agentpos/stellar8004";
 import { parseEvidence, verifyEvidence } from "./receipt-verify.js";
 import type { EvidenceRegistry, FeedbackPointer } from "./receipt-verify.js";
@@ -265,6 +265,28 @@ describe("agentpos receipt verify", () => {
     expect(report.feedback.reason).toContain("pending");
     expect(report.ok).toBe(true);
     expect((await verifyEvidence(evidence, { ...options, requireFeedback: true })).ok).toBe(false);
+  });
+
+  it("reports an unreachable registry as unknown, with the reason, and does not pass", async () => {
+    const { receipt } = settledReceipt();
+    const report = await verifyEvidence(
+      { receipts: [receipt], feedback: pointer(receipt), source: "test" },
+      {
+        fetchImpl: credited,
+        registryFor: () => {
+          throw new Stellar8004Error(
+            "RPC_URL_REQUIRED",
+            "mainnet needs an RPC URL",
+            "Pass --rpc-url.",
+          );
+        },
+      },
+    );
+    expect(report.feedback.checked).toBe(false);
+    expect(report.feedback.reason).toContain("RPC_URL_REQUIRED");
+    expect(report.feedback.reason).toContain("Pass --rpc-url.");
+    expect(report.feedback.issues).toBeUndefined();
+    expect(report.ok).toBe(false);
   });
 
   it("checks signature and chain only when asked to stay offline", async () => {
