@@ -43,6 +43,28 @@ Caso típico: el facilitador liquidó y el sidecar cayó antes de guardar el has
 3. Si no calza con ninguna: ingreso ajeno a la tienda, o un pago a reembolsar al comprador.
 4. Se avisa una vez por transacción; tras un reinicio del sidecar puede repetirse una vez.
 
+El mismo aviso llega, en cualquier red, cuando un pago se liquidó y la tienda no pudo
+registrarlo (por ejemplo, la base de datos rechazó la escritura). En ese caso `details` trae
+`cartId`, `txHash` y `reason`, y la orden queda `pending_payment` con
+`hold.reason = SETTLEMENT_UNRECORDED`. El barrido de órdenes no la marca como expirada.
+
+1. Abrir `details.txHash` en el explorador y confirmar que el dinero llegó.
+2. Corregir la causa (`reason`: disco lleno, base bloqueada).
+3. Despachar la orden a mano con los datos de `/agentpos/orders/<id>` y anotar el hash, o
+   reembolsar al comprador.
+
+## DUPLICATE_PAYMENT (crítica)
+
+Qué pasó: se liquidó un segundo pago para una orden que ya estaba pagada. La tienda rechaza un
+carro ya pagado antes de cobrar (`CART_ALREADY_PAID`), así que esto solo ocurre si dos pagos
+llegaron a liquidarse casi al mismo tiempo. La orden no cambia: vale el primer pago, no se crea
+otra orden en la plataforma, y queda un comprobante `order.held` con el segundo hash.
+
+1. Abrir `details.secondTxHash` en el explorador y confirmar el monto y quién pagó
+   (`details.payer`).
+2. Reembolsar ese segundo pago al comprador.
+3. El hash queda registrado: no puede pagar ningún otro carro.
+
 ## PAYMENT_DECLINED (advertencia)
 
 Qué pasó: el facilitador de una red rechazó un pago firmado sin razón documentada. En Circle es

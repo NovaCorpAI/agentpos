@@ -156,6 +156,29 @@ the amount and `candidateOrders`: orders still waiting for payment with the same
 4. `/agentpos/health` shows the count under `networks[].reconciliation.paymentsWithoutOrder`, and
    `error` when the last pass could not read the chain.
 
+## A payment settled and could not be recorded
+
+The same alert, `PAYMENT_WITHOUT_ORDER`, on any network: the facilitator settled the payment
+and the store then failed to write it down (the database refused the write, for example).
+`details` carries `cartId`, `txHash` and `reason`. The order stays `pending_payment` with
+`hold.reason = SETTLEMENT_UNRECORDED`, and the order sweep never marks it as expired.
+
+1. Open the hash in the explorer and confirm the money is in your wallet.
+2. Fix the cause named in `reason` (a full disk, a locked database).
+3. Fulfil the order by hand from `/agentpos/orders/<id>` and write down the hash, or refund the
+   buyer.
+
+## Paid twice: DUPLICATE_PAYMENT
+
+A cart is paid once. Asking to pay a cart that is already paid gets `CART_ALREADY_PAID` with the
+existing order, and a second signed payment that arrives while the first is being settled gets
+`PAYMENT_IN_PROGRESS`; neither is charged. If a second payment settles anyway, the order is left
+exactly as it was, no second platform order is created, a receipt `order.held` records the
+second hash, and `DUPLICATE_PAYMENT` (critical) tells you to refund it:
+
+1. Open `details.secondTxHash` in the explorer and confirm the amount and the payer.
+2. Refund that second payment to the buyer.
+
 ## Payment declined: PAYMENT_DECLINED
 
 The facilitator refused a signed payment without a documented reason. On Circle's Facilitator
