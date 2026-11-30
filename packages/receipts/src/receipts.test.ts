@@ -387,3 +387,28 @@ describe.runIf(process.env.AGENTPOS_NETWORK_TESTS === "1")("against real testnet
     expect(onChain.credited?.assetIssuer).toBe("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5");
   }, 30_000);
 });
+
+describe("a payment in the native asset", () => {
+  it("is confirmed from a credit that Horizon reports with a type and no code", async () => {
+    const { chain: c } = chain();
+    const draft = settledDraft();
+    const receipt = c.append({
+      ...draft,
+      terms: { ...(draft.terms as NonNullable<typeof draft.terms>), asset: "XLM" },
+      payment: { ...(draft.payment as NonNullable<typeof draft.payment>), asset: "XLM" },
+    }) as Receipt;
+    const records = [
+      { type: "account_credited", account: payTo, amount: "9.9000000", asset_type: "native" },
+    ];
+    const result = await verifyPaymentOnChain(receipt, {
+      fetchImpl: (async (url: string | URL | Request) =>
+        Response.json(
+          String(url).includes("/effects")
+            ? { _embedded: { records } }
+            : { successful: true, ledger: 1, created_at: "2026-11-30T12:00:00Z" },
+        )) as typeof globalThis.fetch,
+    });
+    expect(result.confirmed).toBe(true);
+    expect(result.credited?.assetCode).toBe("XLM");
+  });
+});

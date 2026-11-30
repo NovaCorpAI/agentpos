@@ -36,7 +36,7 @@ import {
 import { OPEN_POLICY, evaluatePolicy, periodStart } from "@agentpos/policy";
 import type { MerchantPolicy, PolicyDecision } from "@agentpos/policy";
 import type { ApprovalRequest, ApprovalService, ApprovalSnapshot } from "@agentpos/approvals";
-import type { ReceiptChain, ReceiptTerms } from "@agentpos/receipts";
+import type { Receipt, ReceiptChain, ReceiptTerms } from "@agentpos/receipts";
 import type { CatalogService } from "./catalog.js";
 import type { SiteStorage } from "./storage.js";
 
@@ -154,6 +154,7 @@ export class CheckoutService {
   private readonly policy: MerchantPolicy;
   private approvals: ApprovalService | undefined;
   private receipts: ReceiptChain | undefined;
+  private settledHook: ((order: Order, receipt: Receipt) => void) | undefined;
 
   constructor(private readonly opts: CheckoutOptions) {
     this.attempts = opts.connectorAttempts ?? 3;
@@ -172,6 +173,14 @@ export class CheckoutService {
   /** Wires the audit chain after construction (the app builds it from the same storage). */
   setReceipts(receipts: ReceiptChain | undefined): void {
     this.receipts = receipts;
+  }
+
+  /**
+   * Called once for each order that settled and got its receipt. It must not throw and must
+   * not block: the buyer already paid, and nothing that happens here may delay the order.
+   */
+  setSettledHook(hook: ((order: Order, receipt: Receipt) => void) | undefined): void {
+    this.settledHook = hook;
   }
 
   /** Terms exactly as they were offered, in the shape a receipt records them. */
@@ -304,6 +313,7 @@ export class CheckoutService {
     quote: Quote,
     shippingCountry: string | undefined,
     excludeCartId?: string,
+    agent?: AgentIdentityRecord,
   ): PolicyDecision {
     const committed = this.opts.storage.committedSince(
       periodStart(this.policy.period),
@@ -320,6 +330,16 @@ export class CheckoutService {
       periodSpentUsdc: usdcFromMinor(committed),
       requiresShipping: quote.requiresShipping,
       shippingCountry,
+      // What the store confirmed on the agent registry when it authenticated the request.
+      ...(agent?.registry
+        ? {
+            agent: {
+              registered: true,
+              agentId: agent.registry.agentId,
+              ...(agent.registry.reputation ? { reputation: agent.registry.reputation } : {}),
+            },
+          }
+        : {}),
     });
     this.logger.info("policy.evaluated", {
       decision: decision.decision,
@@ -505,7 +525,7 @@ export class CheckoutService {
 
     // Merchant policy, first pass (M1). A denial stops the quote here: the agent gets a typed
     // reason instead of a cart it could never pay.
-    const decision = this.runPolicy(quote, shipping?.country);
+    const decision = this.runPolicy(quote, shipping?.country, undefined, agent);
     this.assertNotDenied(decision, { quote, agent, traceId });
 
     const now = new Date();
@@ -644,7 +664,7 @@ export class CheckoutService {
 
     // Merchant policy, second pass (M1): suspension, exclusions and period volume can have
     // changed since the quote. Nothing is charged when this blocks.
-    const decision = this.runPolicy(cart.quote, cart.shipping?.country, cart.id);
+    const decision = this.runPolicy(cart.quote, cart.shipping?.country, cart.id, cart.agent);
     this.assertNotDenied(decision, {
       quote: cart.quote,
       agent: cart.agent,
@@ -814,12 +834,21 @@ export class CheckoutService {
     // One receipt per settled order, written after the platform order so the receipt names it.
     // A connector failure does not withhold the receipt: the buyer paid, and that is the fact
     // the receipt exists to record.
-    this.receipts?.append({
+    const settledReceipt = this.receipts?.append({
       ...this.receiptContext(final),
       event: "order.settled",
       at: new Date().toISOString(),
       ...(final.connectorError ? { discrepancy: { connectorError: final.connectorError } } : {}),
     });
+    if (settledReceipt && this.settledHook) {
+      try {
+        this.settledHook(final, settledReceipt);
+      } catch (err) {
+        log.error("settled_hook.failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     return final;
   }
 

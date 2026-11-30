@@ -55,6 +55,29 @@ ejecución, en el camino del pago. Es justo lo que evitamos en la versión 0.1.6
 Nuestra lectura: A funciona ahora y B merece una hora de verificación antes de empezar el
 trabajo de identidad, porque saca del cuadro una dependencia 0.0.x. C no es un plan.
 
+## Qué pasó después (2026-11-30)
+
+La opción B se comprobó y se adoptó. Las llamadas que AgentPOS necesita son llamadas de
+contrato comunes, y funcionan por Soroban RPC con el SDK que el resto de AgentPOS ya usa
+(16.4.1): registrar, leer un agente y su dueño, escribir feedback, leer un resumen y recorrer
+el feedback de un autor. El resultado es [`@agentpos/stellar8004`](../../packages/stellar8004),
+que intercambia solo datos simples y no depende del SDK del proveedor. Su prueba
+(`pnpm --filter @agentpos/stellar8004 probe:testnet`) ejecuta cada llamada contra los registros
+reales de testnet.
+
+Dos cosas de la lista de "no cubierto" ya están medidas. Las comisiones en testnet, según lo
+cobrado: 0,175 XLM por registrar, 0,161 XLM por el primer feedback que un autor escribe sobre
+un agente y 0,065 XLM por uno posterior. Y cómo decide una tienda en quién confiar: la política
+de la tienda nombra a los autores de feedback en los que confía
+(`policy.agentRegistry.trustedReviewers`).
+
+Algo que aprendimos y que el spike no podía mostrar: el registro recibe el hash del feedback
+como argumento y no lo guarda en su estado. Por eso las tiendas AgentPOS ponen el hash de la
+transacción del pago en `tag2`, que sí se guarda, y un verificador lee el hash del comprobante
+desde la transacción que escribió el feedback.
+
+Este spike queda como registro de la primera prueba, con el SDK del proveedor.
+
 ## Qué no se cubrió
 
 - Mainnet. El spike es solo testnet.
@@ -68,5 +91,5 @@ trabajo de identidad, porque saca del cuadro una dependencia 0.0.x. C no es un p
 cd spikes/stellar8004 && npm install && npm run spike
 ```
 
-Imprime el ID del agente, los dos hashes de transacción y el resumen. CI lo corre en
-`main`.
+Imprime el ID del agente, los dos hashes de transacción y el resumen. El CI ya no lo corre:
+la prueba propia del paquete tomó su lugar.

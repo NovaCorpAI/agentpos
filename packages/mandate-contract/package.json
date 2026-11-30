@@ -36,7 +36,8 @@
     "lint": "eslint src scripts",
     "deploy:testnet": "tsx scripts/deploy-testnet.ts",
     "gate:x402": "tsx scripts/gate-x402.ts",
-    "e2e:purchase": "tsx scripts/e2e-purchase.ts"
+    "e2e:purchase": "tsx scripts/e2e-purchase.ts",
+    "e2e:reputation": "tsx scripts/e2e-reputation.ts"
   },
   "dependencies": {
     "@agentpos/core": "workspace:^",
@@ -48,6 +49,7 @@
     "@agentpos/receipts": "workspace:^",
     "@agentpos/scanner": "workspace:^",
     "@agentpos/site": "workspace:^",
+    "@agentpos/stellar8004": "workspace:^",
     "@types/node": "^24.19.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",

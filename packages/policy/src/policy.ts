@@ -9,8 +9,42 @@
 import { z } from "zod";
 import { addUsdc, compareUsdc, usdc, usdcFromMinor } from "@agentpos/core";
 import type { UsdcMinor } from "@agentpos/core";
+import { meetsReputation } from "@agentpos/stellar8004";
 
 const money = z.string().regex(/^\d+(\.\d{1,7})?$/, "decimal amount, up to 7 decimals");
+
+const stellarAddress = z.string().regex(/^[GC][A-Z2-7]{55}$/, "Stellar address (G... or C...)");
+
+/**
+ * Rules about who is buying, read from a public agent registry (Stellar 8004). The policy does
+ * not read the network itself: the store reads the registry and hands the facts in.
+ */
+export const agentRegistryPolicySchema = z.object({
+  /** Only agents registered in the identity registry may buy. */
+  requireRegistered: z.boolean().default(false),
+  /** Fewest feedback records the agent must have. Implies registration. */
+  minFeedbackCount: z.number().int().positive().optional(),
+  /**
+   * Lowest average feedback value accepted, on the scale the feedback uses (AgentPOS stores
+   * write 100 for a settled order). Implies registration and at least one record.
+   */
+  minReputation: z.number().int().min(0).optional(),
+  /**
+   * Whose feedback counts. Empty means every author on record, which anyone can inflate from
+   * fresh accounts: name the stores you trust before you rely on a reputation bound.
+   */
+  trustedReviewers: z.array(stellarAddress).max(50).default([]),
+});
+export type AgentRegistryPolicy = z.output<typeof agentRegistryPolicySchema>;
+
+/** True when any rule needs the agent to be registered. */
+export function requiresRegisteredAgent(rules: AgentRegistryPolicy): boolean {
+  return (
+    rules.requireRegistered ||
+    rules.minFeedbackCount !== undefined ||
+    rules.minReputation !== undefined
+  );
+}
 
 export const PERIODS = ["hourly", "daily", "weekly"] as const;
 export type PolicyPeriod = (typeof PERIODS)[number];
@@ -33,6 +67,11 @@ export const merchantPolicySchema = z.object({
   allowedShippingCountries: z.array(z.string().length(2)).default([]),
   /** Orders above this amount pause for human approval instead of settling (M2). */
   approvalThresholdUsdc: money.optional(),
+  /** Who may buy, by their entry in the agent registry (Stellar 8004). */
+  agentRegistry: agentRegistryPolicySchema.default({
+    requireRegistered: false,
+    trustedReviewers: [],
+  }),
 });
 
 export type MerchantPolicyInput = z.input<typeof merchantPolicySchema>;
@@ -49,6 +88,8 @@ export const POLICY_DENY_CODES = [
   "POLICY_ORDER_LIMIT",
   "POLICY_PERIOD_LIMIT",
   "POLICY_SHIPPING_COUNTRY",
+  "POLICY_AGENT_NOT_REGISTERED",
+  "POLICY_AGENT_REPUTATION",
 ] as const;
 export type PolicyDenyCode = (typeof POLICY_DENY_CODES)[number];
 
@@ -69,6 +110,19 @@ export interface PolicyInput {
   periodSpentUsdc: UsdcMinor;
   requiresShipping: boolean;
   shippingCountry?: string | undefined;
+  /**
+   * What the registry says about the buying agent, as the store read it. Absent means the
+   * agent claimed no registration, or could not prove it controls the one it claimed.
+   */
+  agent?: PolicyAgentFacts | undefined;
+}
+
+export interface PolicyAgentFacts {
+  /** The key that signed the request controls this agent in the identity registry. */
+  registered: boolean;
+  agentId?: number | undefined;
+  /** Summary over the reviewers the policy trusts. `value` is an integer string. */
+  reputation?: { count: number; value: string; decimals: number } | undefined;
 }
 
 export interface PolicyReason {
@@ -107,6 +161,44 @@ export function evaluatePolicy(policy: MerchantPolicy, input: PolicyInput): Poli
       "Try again later or contact the merchant.",
       {},
     );
+  }
+
+  const rules = policy.agentRegistry;
+  if (requiresRegisteredAgent(rules)) {
+    if (!input.agent?.registered) {
+      return deny(
+        "POLICY_AGENT_NOT_REGISTERED",
+        "This store only sells to agents registered in the Stellar 8004 identity registry",
+        "Register the agent, sign the cart request with the key that owns it, and send its id in the x-agent-registry-id header.",
+        { registry: "stellar8004" },
+      );
+    }
+    if (rules.minFeedbackCount !== undefined || rules.minReputation !== undefined) {
+      const summary = input.agent.reputation ?? { count: 0, value: "0", decimals: 0 };
+      const check = meetsReputation(summary, {
+        minCount: rules.minFeedbackCount,
+        minValue: rules.minReputation,
+      });
+      if (!check.ok) {
+        return deny(
+          "POLICY_AGENT_REPUTATION",
+          check.failed === "count"
+            ? "This agent does not have enough feedback from the reviewers this store trusts"
+            : "This agent's reputation is below what this store accepts",
+          "Reputation comes from settled orders at other stores; this store cannot be the first to sell to this agent.",
+          {
+            agentId: input.agent.agentId ?? null,
+            failed: check.failed,
+            required: {
+              minFeedbackCount: rules.minFeedbackCount ?? null,
+              minReputation: rules.minReputation ?? null,
+            },
+            found: summary,
+            trustedReviewers: rules.trustedReviewers,
+          },
+        );
+      }
+    }
   }
 
   const excluded = input.lines.filter((l) => policy.excludedItems.includes(l.itemId));

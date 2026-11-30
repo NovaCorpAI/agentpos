@@ -299,3 +299,28 @@ Stores that keep receipts serve the buyer's copy at
 at what price, under what rules and what settled, signed by the store. You can verify it later
 without asking the store or us anything. See
 [operations: receipts](operations.en.md#receipts-and-how-anyone-verifies-one).
+
+## A public identity for your agent (optional)
+
+Some stores only sell to agents they can look up. [Stellar 8004](https://stellar8004.com) is a
+public registry for that: your agent is registered once, and the stores it buys from write
+feedback about it, so its history follows it from store to store.
+
+```bash
+npx agentpos-buyer agent register     # shows what will be published, then registers
+npx agentpos-buyer agent show         # the entry, its public profile and its reputation
+npx agentpos-buyer agent forget       # stop sending the id from this profile
+```
+
+Registering is signed by the profile's key, which pays the network fee (0.175 XLM on testnet on
+2026-11-30), so the key needs a little XLM. From then on the profile signs its cart requests and
+sends the agent's id, and a store checks on the network that your key owns that agent.
+
+**What gets published is public and permanent.** The command prints it before it sends anything.
+It says the agent buys under a mandate and gives the limits: the caps, the period, and whether
+there is a list of allowed sellers. It never includes your name, your email, your address or the
+sellers on your list. For a profile linked to a mandate account, the limits are the ones the
+network enforces, and the account's address is included.
+
+A second registration starts a second reputation from zero, so the command refuses to register a
+profile twice on the same network.

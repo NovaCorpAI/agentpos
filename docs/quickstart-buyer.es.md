@@ -300,3 +300,29 @@ Las tiendas que emiten comprobantes entregan la copia del comprador en
 precio, bajo qué reglas y qué se liquidó, firmado por la tienda. La puedes verificar después sin
 preguntarle nada a la tienda ni a nosotros. Ver
 [operación: comprobantes](operations.es.md#comprobantes-y-cómo-cualquiera-verifica-uno).
+
+## Una identidad pública para tu agente (opcional)
+
+Algunas tiendas solo le venden a agentes que pueden consultar. [Stellar 8004](https://stellar8004.com)
+es un registro público para eso: tu agente se inscribe una vez, y las tiendas a las que les compra
+escriben feedback sobre él, así que su historial lo acompaña de tienda en tienda.
+
+```bash
+npx agentpos-buyer agent register     # muestra lo que se va a publicar y después registra
+npx agentpos-buyer agent show         # la inscripción, su perfil público y su reputación
+npx agentpos-buyer agent forget       # deja de enviar el id desde este perfil
+```
+
+El registro lo firma la llave del perfil, que paga la comisión de red (0,175 XLM en testnet el
+2026-11-30), así que la llave necesita un poco de XLM. Desde ahí el perfil firma sus solicitudes de
+carrito y envía el id del agente, y la tienda comprueba en la red que tu llave es dueña de ese
+agente.
+
+**Lo que se publica es público y permanente.** El comando lo muestra antes de enviar nada. Dice que
+el agente compra bajo un mandato y entrega los límites: los topes, el período y si hay una lista de
+vendedores permitidos. Nunca incluye tu nombre, tu correo, tu dirección ni los vendedores de tu
+lista. Para un perfil enlazado a una cuenta con mandato, los límites son los que exige la red, y se
+incluye la dirección de la cuenta.
+
+Un segundo registro empieza una segunda reputación desde cero, así que el comando se niega a
+registrar dos veces un perfil en la misma red.

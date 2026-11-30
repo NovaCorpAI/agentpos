@@ -59,6 +59,10 @@ HTTP Message Signatures. Any compliant client can buy; any store can leave.
 - **Verifiable receipts** (`@agentpos/receipts`) — every sale *and every refusal* leaves a
   signed, hash-chained receipt anyone can verify offline: what was offered, what the policy
   said, who approved, who bought, what settled. A merchant cannot rewrite its own history.
+- **Public agent identity and reputation** (`@agentpos/stellar8004`) — a store can require
+  an agent registered in [Stellar 8004](https://stellar8004.com), checks on the network that
+  the key signing the request controls it, and after each settled order writes feedback that
+  carries the receipt's hash. `agentpos receipt verify` checks the two against each other.
 
 The receipt and attestation formats are specified for third parties in
 [`specs/extensions/agent-commerce-receipts.md`](specs/extensions/agent-commerce-receipts.md),
@@ -84,6 +88,7 @@ cross.
 | `packages/scanner` | Reads *your own* site (sitemap, schema.org, connector) into a draft catalog. Never third-party sites. |
 | `packages/connectors` | WooCommerce REST, generic `onOrder` hook. Own HTTP clients, no SDK lock-in. |
 | `packages/policy` · `approvals` · `identity` · `receipts` | The trust layer (see above). |
+| `packages/stellar8004` | Agent identity and reputation on Stellar 8004, for any x402 seller on Stellar: check a registration, write feedback tied to a receipt, verify the link. |
 | `packages/mcp-buyer` | The buyer side: MCP server + reference agent under a human mandate. |
 | `apps/facilitator` | A minimal self-hostable x402 facilitator for Stellar, on the official SDKs. |
 | `apps/demo-store` | WooCommerce in Docker for e2e and demos. |

@@ -38,6 +38,7 @@ export {
   listProfiles,
   profileSchema,
   mandateAccountSchema,
+  agentRegistrySchema,
   approve,
   listPending,
   requestApproval,

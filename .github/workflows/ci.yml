@@ -71,21 +71,22 @@ jobs:
           AGENTPOS_WASM_DIR: ${{ github.workspace }}/contracts/target/wasm32v1-none/release
         run: cargo test --workspace -- --nocapture --test-threads=1
 
-  spike-stellar8004:
-    # Registers an agent, gives feedback and reads the summary on Stellar 8004 testnet,
-    # with throwaway keys. Real network calls, so it runs on main only.
+  stellar8004-testnet:
+    # Every call @agentpos/stellar8004 makes, against the live Stellar 8004 registries on
+    # testnet, with throwaway keys: register, feedback, read back, and a refused self-feedback.
+    # Real network calls, so it runs on main only.
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: verify
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: spikes/stellar8004
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --no-audit --no-fund
-      - run: npm run spike
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @agentpos/stellar8004 probe:testnet
 
   smoke-testnet:
     # Real Stellar testnet transaction (friendbot + trustline + payment). Runs on main only.
@@ -212,3 +213,8 @@ jobs:
       - name: Agent buys from the contract account, then goes over the cap
         if: ${{ env.AGENTPOS_FACILITATOR_API_KEY != '' }}
         run: pnpm e2e:mandate
+      - name: Registered agent buys, the store leaves feedback, the receipt verifies
+        # After the purchase above, on purpose: the first payment of a fresh account costs more
+        # in fees and sits at the facilitator's ceiling (see the package README, Known limits).
+        if: ${{ env.AGENTPOS_FACILITATOR_API_KEY != '' }}
+        run: pnpm e2e:reputation

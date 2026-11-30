@@ -120,6 +120,19 @@ export const siteConfigSchema = z.object({
       publicOrderReceipts: z.boolean().default(true),
     })
     .default({ enabled: true, publicOrderReceipts: true }),
+  /**
+   * Agent identity and reputation on Stellar 8004. Off by default. When on, an agent that names
+   * its registry id is checked on the network before the store quotes, the policy's
+   * `agentRegistry` rules apply, and each settled order leaves feedback for the agent, signed
+   * with the store's receipt key (which then needs a little XLM for network fees).
+   */
+  stellar8004: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Write feedback after each settled order. Turn off to only read the registry. */
+      feedback: z.boolean().default(true),
+    })
+    .default({ enabled: false, feedback: true }),
   /** G1: per-minute limits. Agents burst, so allow a small burst on top of the sustained rate. */
   rateLimit: z
     .object({
@@ -180,6 +193,21 @@ export function parseSiteConfig(input: unknown): SiteConfig {
       "platform is woocommerce but woocommerce.baseUrl is missing",
       {
         hint: `Add "woocommerce": { "baseUrl": "https://your-store" } to ${SITE_CONFIG_FILE}.`,
+      },
+    );
+  }
+  const rules = parsed.data.policy.agentRegistry;
+  if (
+    !parsed.data.stellar8004.enabled &&
+    (rules.requireRegistered ||
+      rules.minFeedbackCount !== undefined ||
+      rules.minReputation !== undefined)
+  ) {
+    throw new AgentPOSError(
+      "CONFIG_INVALID",
+      "policy.agentRegistry needs the agent registry, and stellar8004 is not enabled",
+      {
+        hint: `Add "stellar8004": { "enabled": true } to ${SITE_CONFIG_FILE}, or remove the agentRegistry rules.`,
       },
     );
   }

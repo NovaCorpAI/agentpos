@@ -32,6 +32,15 @@ import type {
   SignerProvider,
   UsdcMinor,
 } from "@agentpos/core";
+import { signHttpMessage } from "@agentpos/identity";
+import {
+  AGENT_REGISTRY_ID_HEADER,
+  Stellar8004,
+  buildAgentProfile,
+  keypairSigner,
+  profileToDataUri,
+} from "@agentpos/stellar8004";
+import type { AgentProfile, MandateSummary } from "@agentpos/stellar8004";
 import { allowedNetworks, evaluateMandate, periodStart, toMandateError } from "./mandate.js";
 import { mergeFacets, sortOffers, toOffer } from "./market.js";
 import type {
@@ -433,6 +442,98 @@ export class BuyerService {
     }
   }
 
+  /**
+   * Headers that identify the agent to a store: an RFC 9421 signature by the profile's key and
+   * the agent's id in the Stellar 8004 registry. Only for a profile that has a registry entry
+   * on the network it buys on. A locked wallet sends nothing: the cart is then anonymous, and
+   * the store's policy decides.
+   */
+  private identify():
+    | ((request: { method: string; url: string; body: string }) => Record<string, string>)
+    | undefined {
+    const entry = this.profile.agentRegistry;
+    if (!entry || entry.network !== this.core.caip2) return undefined;
+    const passphrase = this.deps.passphrase ?? process.env.AGENTPOS_BUYER_PASSPHRASE;
+    if (!passphrase) {
+      this.log("wallet is locked: the cart request goes out unsigned, without the registry id");
+      return undefined;
+    }
+    const secret = loadKeypair(this.profile.keyFile, passphrase).secret();
+    return (request) => ({
+      ...signHttpMessage(secret, request),
+      [AGENT_REGISTRY_ID_HEADER]: String(entry.agentId),
+    });
+  }
+
+  /**
+   * The public profile an `agentURI` carries: what the agent is and the limits it buys under.
+   * It never includes the buyer's name, email or address. For a profile linked to a mandate
+   * account the limits are read from the network, because those are the ones that hold.
+   */
+  async agentProfile(options: { name?: string; description?: string } = {}): Promise<AgentProfile> {
+    const mandate = this.profile.mandate;
+    const sellers = mandate.allowedSellers === "any" ? "any" : "allowlist";
+    let summary: MandateSummary = {
+      enforcedBy: "software",
+      network: this.core.caip2,
+      asset: this.core.checkoutAsset,
+      maxPerPayment: mandate.maxPerTx,
+      maxPerPeriod: mandate.maxTotal,
+      period: mandate.period,
+      sellers,
+    };
+    const link = this.profile.mandateAccount;
+    if (link) {
+      const onChain = (await this.mandateAccountStatus())?.mandate;
+      summary = {
+        enforcedBy: "soroban-smart-account",
+        network: this.core.caip2,
+        account: link.account,
+        asset: this.core.checkoutAsset,
+        ...(onChain
+          ? {
+              maxPerPayment: formatUsdc(usdcFromMinor(onChain.perPaymentCap)),
+              maxPerPeriod: formatUsdc(usdcFromMinor(onChain.periodCap)),
+              period: `${onChain.periodLedgers} ledgers`,
+              sellers: onChain.sellers.length > 0 ? "allowlist" : "any",
+            }
+          : {}),
+      };
+    }
+    return buildAgentProfile({
+      name: options.name ?? "AgentPOS buyer agent",
+      description:
+        options.description ??
+        "Buys from AgentPOS stores for a person, inside a spending mandate. Pays over x402 on Stellar.",
+      mandate: summary,
+    });
+  }
+
+  /**
+   * Registers the agent in the Stellar 8004 identity registry, owned by the profile's key.
+   * `agentUri` defaults to the public profile packed as a data URI. The key pays the network
+   * fee, so it needs a little XLM. Returns the entry to save in the profile.
+   */
+  async registerAgent(
+    options: { name?: string; description?: string; agentUri?: string } = {},
+  ): Promise<{ agentId: number; txHash: string; network: string; agentUri: string }> {
+    const passphrase = this.deps.passphrase ?? process.env.AGENTPOS_BUYER_PASSPHRASE;
+    if (!passphrase) {
+      throw new AgentPOSError("CONFIG_INVALID", "Wallet is locked", {
+        hint: "Registering the agent is signed by the profile's key: set AGENTPOS_BUYER_PASSPHRASE or run the command and type the passphrase.",
+      });
+    }
+    const agentUri = options.agentUri ?? profileToDataUri(await this.agentProfile(options));
+    const registry = new Stellar8004({
+      network: this.core.caip2,
+      rpcUrl: this.core.rpcUrl,
+      allowMainnet: this.core.allowMainnet,
+    });
+    const secret = loadKeypair(this.profile.keyFile, passphrase).secret();
+    const registered = await registry.register(keypairSigner(secret), agentUri);
+    return { ...registered, network: this.core.caip2, agentUri };
+  }
+
   async createCart(
     siteUrl: string,
     items: CartLine[],
@@ -454,7 +555,7 @@ export class BuyerService {
       }
       address = this.profile.shipping;
     }
-    return client.createCart(items, contact, address);
+    return client.createCart(items, contact, address, this.identify());
   }
 
   private spentInPeriod(): bigint {

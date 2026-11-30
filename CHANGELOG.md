@@ -2,6 +2,33 @@
 
 All public packages share one version. Dates are the day the tag was pushed.
 
+## Unreleased
+
+- New package `@agentpos/stellar8004`: agent identity and reputation on Stellar 8004 for any
+  x402 seller on Stellar. Reads the identity and reputation registries, writes feedback tied to
+  a signed receipt, and verifies that link from the network. It calls the registry contracts
+  directly and exchanges plain data, so it does not depend on the vendor SDK or on its version
+  of `@stellar/stellar-sdk`.
+- Store: `"stellar8004": { "enabled": true }` reads the registry before quoting. An agent names
+  its id in `x-agent-registry-id` on a signed request, and the store believes it only when the
+  signing key controls that agent on the network. New policy rules under `policy.agentRegistry`:
+  `requireRegistered`, `minFeedbackCount`, `minReputation`, `trustedReviewers`. New refusals:
+  `POLICY_AGENT_NOT_REGISTERED`, `POLICY_AGENT_REPUTATION`, `AGENT_REGISTRY_MISMATCH`,
+  `AGENT_REGISTRY_UNAVAILABLE`.
+- Store: after each settled order from a registered agent, one feedback record on the
+  reputation registry, signed with the store's receipt key, carrying the receipt's hash and the
+  payment's transaction hash. One record per payment, with retries; it never delays an order.
+  The receipt key now needs a little XLM for network fees. `agentpos feedback` shows the queue.
+- `agentpos receipt verify <file or URL>`: a third party checks a receipt's signature, its
+  chain, the payment on the ledger and the feedback on Stellar 8004.
+- Buyer: `agentpos-buyer agent register | show | forget`. A registered profile signs its cart
+  requests (RFC 9421) and sends its agent id. The public profile it registers carries the
+  mandate's limits and no personal data.
+- Buyer, fix: a store's refusal about policy or identity (`POLICY_*`, `AGENT_*`) now reaches the
+  agent with its own code instead of `SITE_UNREACHABLE`.
+- Receipts, fix: `verifyPaymentOnChain` confirms a payment in native XLM (Horizon reports it
+  with an asset type and no code).
+
 ## 0.1.7 (2026-11-26)
 
 - Core, fix: an encrypted key file could not be written or opened on Node 24.14 ("memory limit

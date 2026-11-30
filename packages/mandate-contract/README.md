@@ -91,6 +91,32 @@ its own that `AGENTPOS_MANDATE_STATE_FILE` keeps apart from the reference one.
 accept from a smart account: a contract event emitted while authorizing. It is kept as a
 record of that finding.
 
+## Identity and reputation, end to end
+
+```bash
+pnpm build
+pnpm e2e:reputation
+```
+
+The same store and the same mandate account, with the agent's public record on
+[Stellar 8004](https://stellar8004.com):
+
+1. The agent's key registers the agent in the identity registry. Its public profile carries
+   the limits of the mandate account and no personal data.
+2. The store only sells to registered agents. An unregistered agent is refused with
+   `POLICY_AGENT_NOT_REGISTERED`, and a key that claims the registered agent's id is refused
+   with `AGENT_REGISTRY_MISMATCH`.
+3. The registered agent buys, paying from the mandate account. The order is created in
+   WooCommerce.
+4. The store writes feedback to the reputation registry, signed with its receipt key, with
+   the receipt's hash and the payment's transaction hash. Processing the order again writes
+   nothing.
+5. `agentpos receipt verify` checks the receipt's signature, the payment on the ledger and
+   the feedback on the registry.
+
+The registry side is [`@agentpos/stellar8004`](../stellar8004), which any x402 seller on
+Stellar can use without the rest of AgentPOS.
+
 ## Reported upstream
 
 Building this surfaced two gaps between x402 on Stellar and smart accounts. Both are public,
@@ -106,6 +132,15 @@ the payment path, which is why `mandate-policy` copies one function of OpenZeppe
 If the first one is fixed, the scheme in the core goes away and the stock client is used.
 
 ## Known limits
+
+- The network fee of a payment from the account is close to what the facilitator accepts.
+  Charged on testnet: 0.054 XLM (2026-11-26) and 0.077 XLM (2026-11-30) on the reference
+  deployment, paying USDC; on a fresh deployment, paying XLM, 0.086 XLM for the first payment
+  and 0.069 XLM for later ones. The facilitator accepted payments with a fee limit of up to
+  0.0987 XLM and refused one with `invalid_exact_stellar_payload_fee_exceeds_maximum`: the
+  first payment of a fresh account, when it came from `e2e:reputation`. We have not isolated
+  what makes one payment cost more than another. On a new deployment run `e2e:mandate` once
+  first, as the CI does. A cheaper `__check_auth` is work for the audit.
 
 - Signers are Ed25519 keys behind the verifier contract. Passkeys and delegated signers are
   not supported yet.

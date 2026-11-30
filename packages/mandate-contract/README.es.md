@@ -94,6 +94,32 @@ propio que `AGENTPOS_MANDATE_STATE_FILE` mantiene separado del de referencia.
 una smart account: un evento de contrato emitido al autorizar. Se conserva como registro de
 ese hallazgo.
 
+## Identidad y reputación, de punta a punta
+
+```bash
+pnpm build
+pnpm e2e:reputation
+```
+
+La misma tienda y la misma cuenta con mandato, con el historial público del agente en
+[Stellar 8004](https://stellar8004.com):
+
+1. La llave del agente registra al agente en el registro de identidad. Su perfil público
+   lleva los límites de la cuenta con mandato y ningún dato personal.
+2. La tienda solo les vende a agentes registrados. Un agente no registrado es rechazado con
+   `POLICY_AGENT_NOT_REGISTERED`, y una llave que declara el id del agente registrado es
+   rechazada con `AGENT_REGISTRY_MISMATCH`.
+3. El agente registrado compra, pagando desde la cuenta con mandato. La orden se crea en
+   WooCommerce.
+4. La tienda escribe feedback en el registro de reputación, firmado con su llave de
+   comprobantes, con el hash del comprobante y el hash de la transacción del pago. Procesar
+   la orden otra vez no escribe nada.
+5. `agentpos receipt verify` revisa la firma del comprobante, el pago en la red y el feedback
+   en el registro.
+
+El lado del registro es [`@agentpos/stellar8004`](../stellar8004), que cualquier vendedor x402
+en Stellar puede usar sin el resto de AgentPOS.
+
 ## Reportado a los proyectos de origen
 
 Construir esto dejó a la vista dos brechas entre x402 en Stellar y las smart accounts. Las dos
@@ -109,6 +135,15 @@ camino de pago, y por eso `mandate-policy` copia una función de la librería de
 Si se arregla lo primero, el esquema del core desaparece y se usa el cliente estándar.
 
 ## Límites conocidos
+
+- La comisión de red de un pago desde la cuenta queda cerca de lo que el facilitador acepta.
+  Cobrado en testnet: 0,054 XLM (2026-11-26) y 0,077 XLM (2026-11-30) en el despliegue de
+  referencia, pagando USDC; en un despliegue nuevo, pagando XLM, 0,086 XLM el primer pago y
+  0,069 XLM los siguientes. El facilitador aceptó pagos con un límite de comisión de hasta
+  0,0987 XLM y rechazó uno con `invalid_exact_stellar_payload_fee_exceeds_maximum`: el primer
+  pago de una cuenta nueva, cuando vino de `e2e:reputation`. No hemos aislado qué hace que un
+  pago cueste más que otro. En un despliegue nuevo corre primero `e2e:mandate`, como hace el
+  CI. Un `__check_auth` más barato es trabajo para la auditoría.
 
 - Los firmantes son llaves Ed25519 detrás del contrato verificador. Passkeys y firmantes
   delegados todavía no se soportan.
