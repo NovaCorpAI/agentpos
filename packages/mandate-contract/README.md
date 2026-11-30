@@ -133,15 +133,17 @@ If the first one is fixed, the scheme in the core goes away and the stock client
 
 ## Known limits
 
-- The network fee of a payment from the account is close to what the facilitator accepts.
-  Charged on testnet: 0.054 XLM (2026-11-26) and 0.077 XLM (2026-11-30) on the reference
-  deployment, paying USDC; on a fresh deployment, paying XLM, 0.086 XLM for the first payment
-  and 0.069 XLM for later ones. The facilitator accepted payments with a fee limit of up to
-  0.0987 XLM and refused one with `invalid_exact_stellar_payload_fee_exceeds_maximum`: the
-  first payment of a fresh account, when it came from `e2e:reputation`. We have not isolated
-  what makes one payment cost more than another. On a new deployment run `e2e:mandate` once
-  first, as the CI does. A cheaper `__check_auth` is work for the audit.
-
+- **Rent.** Almost all of the network fee of a payment from the account was storage rent. An
+  entry is born with the network's minimum lifetime (about 7 days on testnet) and the account
+  contracts extend what they read to 30 days, so whoever reads first pays. For a session that
+  was the agent's first payment: between 3 and 6 extensions of about 0.02 XLM each. Measured on
+  testnet on 2026-11-30, that put a payment's fee between 0.08 and 0.115 XLM, and the
+  facilitator refused the ones above about 0.1 XLM with
+  `invalid_exact_stellar_payload_fee_exceeds_maximum`. `issueSession` now pays that rent from
+  the fee payer right after it issues the session (`payRent`): between 0.065 and 0.133 XLM per
+  session, and a payment's fee drops to 0.010 XLM. An account left idle for more than 29 days
+  pays the extension again on its next payment. Who should pay rent, and for how long, is a
+  question for the audit.
 - Signers are Ed25519 keys behind the verifier contract. Passkeys and delegated signers are
   not supported yet.
 - One context rule per signature: a transaction that needs the account to authorize two

@@ -214,7 +214,5 @@ jobs:
         if: ${{ env.AGENTPOS_FACILITATOR_API_KEY != '' }}
         run: pnpm e2e:mandate
       - name: Registered agent buys, the store leaves feedback, the receipt verifies
-        # After the purchase above, on purpose: the first payment of a fresh account costs more
-        # in fees and sits at the facilitator's ceiling (see the package README, Known limits).
         if: ${{ env.AGENTPOS_FACILITATOR_API_KEY != '' }}
         run: pnpm e2e:reputation

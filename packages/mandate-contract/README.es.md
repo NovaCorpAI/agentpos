@@ -136,15 +136,17 @@ Si se arregla lo primero, el esquema del core desaparece y se usa el cliente est
 
 ## Límites conocidos
 
-- La comisión de red de un pago desde la cuenta queda cerca de lo que el facilitador acepta.
-  Cobrado en testnet: 0,054 XLM (2026-11-26) y 0,077 XLM (2026-11-30) en el despliegue de
-  referencia, pagando USDC; en un despliegue nuevo, pagando XLM, 0,086 XLM el primer pago y
-  0,069 XLM los siguientes. El facilitador aceptó pagos con un límite de comisión de hasta
-  0,0987 XLM y rechazó uno con `invalid_exact_stellar_payload_fee_exceeds_maximum`: el primer
-  pago de una cuenta nueva, cuando vino de `e2e:reputation`. No hemos aislado qué hace que un
-  pago cueste más que otro. En un despliegue nuevo corre primero `e2e:mandate`, como hace el
-  CI. Un `__check_auth` más barato es trabajo para la auditoría.
-
+- **Renta.** Casi toda la comisión de red de un pago desde la cuenta era renta de
+  almacenamiento. Una entrada nace con la vida mínima de la red (unos 7 días en testnet) y los
+  contratos de la cuenta extienden a 30 días lo que leen, así que paga quien lee primero. En
+  una sesión ese era el primer pago del agente: entre 3 y 6 extensiones de unos 0,02 XLM cada
+  una. Medido en testnet el 2026-11-30, eso dejaba la comisión de un pago entre 0,08 y 0,115
+  XLM, y el facilitador rechazó los que pasaban de unos 0,1 XLM con
+  `invalid_exact_stellar_payload_fee_exceeds_maximum`. Ahora `issueSession` paga esa renta
+  desde la cuenta que paga las comisiones, justo después de emitir la sesión (`payRent`): entre
+  0,065 y 0,133 XLM por sesión, y la comisión de un pago baja a 0,010 XLM. Una cuenta sin uso
+  por más de 29 días vuelve a pagar la extensión en su siguiente pago. Quién debe pagar la
+  renta, y por cuánto tiempo, es una pregunta para la auditoría.
 - Los firmantes son llaves Ed25519 detrás del contrato verificador. Passkeys y firmantes
   delegados todavía no se soportan.
 - Una regla de contexto por firma: no se soporta una transacción que necesite que la cuenta
