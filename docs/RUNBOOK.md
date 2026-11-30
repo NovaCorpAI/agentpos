@@ -90,6 +90,7 @@ intento fallido, y otra vez si se abandona (`details.status = failed`).
 2. `agentpos feedback` muestra la cola; `agentpos feedback run` escribe lo pendiente.
 3. Si el registro lo rechazó (`REGISTRY_REJECTED`), no se reintenta: el agente ya no existe, o
    la llave de la tienda es la dueña de ese agente.
+
 ## Se perdió la llave de comprobantes
 
 Qué pasó: falta `<dataDir>/receipt-signer.json` (por ejemplo, se restauró solo la base en otra
