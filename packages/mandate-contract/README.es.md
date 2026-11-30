@@ -147,6 +147,11 @@ Si se arregla lo primero, el esquema del core desaparece y se usa el cliente est
   0,065 y 0,133 XLM por sesión, y la comisión de un pago baja a 0,010 XLM. Una cuenta sin uso
   por más de 29 días vuelve a pagar la extensión en su siguiente pago. Quién debe pagar la
   renta, y por cuánto tiempo, es una pregunta para la auditoría.
+- **Vida de los contratos.** Nada en los contratos extiende su propia vida, y un contrato nace
+  con el mínimo de la red (unos 7 días en testnet). Una vez archivada, la cuenta no puede pagar
+  hasta que se restaure. `pnpm --filter @agentpos/mandate-contract keep-alive` paga la renta de
+  los tres contratos, 60 días por defecto. Al despliegue de referencia le quedaban 2,8 días
+  para ser archivado cuando se escribió esto (2026-11-30).
 - Los firmantes son llaves Ed25519 detrás del contrato verificador. Passkeys y firmantes
   delegados todavía no se soportan.
 - Una regla de contexto por firma: no se soporta una transacción que necesite que la cuenta

@@ -144,6 +144,11 @@ If the first one is fixed, the scheme in the core goes away and the stock client
   session, and a payment's fee drops to 0.010 XLM. An account left idle for more than 29 days
   pays the extension again on its next payment. Who should pay rent, and for how long, is a
   question for the audit.
+- **Lifetime.** Nothing in the contracts extends their own lifetime, and a contract is born
+  with the network's minimum (about 7 days on testnet). Once archived, the account cannot pay
+  until it is restored. `pnpm --filter @agentpos/mandate-contract keep-alive` pays the rent of
+  the three contracts, 60 days by default. The reference deployment was 2.8 days from being
+  archived when this was written (2026-11-30).
 - Signers are Ed25519 keys behind the verifier contract. Passkeys and delegated signers are
   not supported yet.
 - One context rule per signature: a transaction that needs the account to authorize two

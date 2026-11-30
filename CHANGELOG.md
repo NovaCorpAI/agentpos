@@ -2,6 +2,11 @@
 
 All public packages share one version. Dates are the day the tag was pushed.
 
+## Unreleased
+
+- Mandate account, testnet only: `keep-alive` pays the rent of the three contracts so the
+  network does not archive them.
+
 ## 0.1.9 (2026-11-30)
 
 - No code changes. `@agentpos/stellar8004` is now published by the release workflow like every
