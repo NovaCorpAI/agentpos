@@ -12,6 +12,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const expected = process.argv[2];
+// With --registry it also asks npm whether every package name already exists. Trusted
+// publishing cannot create a package: a brand new name stops the release half way, with the
+// packages before it already published (it happened with 0.1.8).
+const checkRegistry = process.argv.includes("--registry");
 if (!expected || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(expected)) {
   console.error("usage: node scripts/check-publish.mjs <version>");
   process.exit(2);
@@ -66,6 +70,30 @@ for (const dir of dirs) {
       if (String(range).startsWith("link:") || String(range).startsWith("file:"))
         fail(name, `${field}.${dep} is ${range}; not publishable`);
     }
+  }
+}
+
+if (checkRegistry) {
+  for (const dir of dirs) {
+    const pkg = JSON.parse(readFileSync(join("packages", dir, "package.json"), "utf8"));
+    if (pkg.private) continue;
+    const url = `https://registry.npmjs.org/${pkg.name.replace("/", "%2f")}`;
+    let status;
+    try {
+      status = (await fetch(url, { signal: AbortSignal.timeout(20_000) })).status;
+    } catch (error) {
+      fail(
+        pkg.name,
+        `could not ask the npm registry (${error instanceof Error ? error.message : error})`,
+      );
+      continue;
+    }
+    if (status === 404)
+      fail(
+        pkg.name,
+        "is not on npm yet. Publish its first version by hand and add its trusted publisher (see CONTRIBUTING, 'A new package'), then run the release again",
+      );
+    else if (status !== 200) fail(pkg.name, `the npm registry answered ${status}`);
   }
 }
 

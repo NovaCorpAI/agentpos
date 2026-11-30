@@ -65,6 +65,7 @@ otra orden en la plataforma, y queda un comprobante `order.held` con el segundo 
 2. Reembolsar ese segundo pago al comprador.
 3. El hash queda registrado: no puede pagar ningún otro carro.
 
+<<<<<<< HEAD
 ## BACKGROUND_JOB_FAILING (advertencia)
 
 Qué pasó: un trabajo en segundo plano falló tres veces seguidas. `details.job` dice cuál:
@@ -90,6 +91,51 @@ intento fallido, y otra vez si se abandona (`details.status = failed`).
 2. `agentpos feedback` muestra la cola; `agentpos feedback run` escribe lo pendiente.
 3. Si el registro lo rechazó (`REGISTRY_REJECTED`), no se reintenta: el agente ya no existe, o
    la llave de la tienda es la dueña de ese agente.
+=======
+## Se perdió la llave de comprobantes
+
+Qué pasó: falta `<dataDir>/receipt-signer.json` (por ejemplo, se restauró solo la base en otra
+máquina) y el sidecar creó una llave nueva al emitir el siguiente comprobante.
+
+Cómo se nota: `agentpos receipts verify` reporta `CHAIN_SIGNER_CHANGED`, y si la tienda escribe
+feedback en Stellar 8004, `agentpos feedback` muestra registros pendientes porque la llave nueva
+no tiene XLM.
+
+1. Si existe un respaldo de la llave (`agentpos backup` la copia junto a la base como
+   `receipt-signer-<fecha>.json`): detener el sidecar, copiarla sobre
+   `<dataDir>/receipt-signer.json` y volver a iniciar. Los comprobantes firmados con la llave
+   nueva en el intermedio quedan como un tramo aparte de la cadena.
+2. Si no existe: los comprobantes anteriores siguen siendo verificables uno por uno, pero la
+   cadena empieza de nuevo con la llave nueva. Anotar la fecha del cambio. Enviar un poco de
+   XLM a la llave nueva si la tienda escribe feedback.
+
+## La base de datos no abre
+
+Qué pasó: el sidecar no inicia o falla al leer `<dataDir>/agentpos.sqlite`.
+
+1. Detener el sidecar. Guardar el archivo dañado con otro nombre: no borrarlo.
+2. Revisarlo: `sqlite3 agentpos.sqlite "pragma integrity_check;"`. Si responde `ok`, el
+   problema es otro (permisos, disco lleno).
+3. Restaurar el último respaldo (`agentpos-<fecha>.sqlite`) sobre `agentpos.sqlite`, junto con
+   la llave de comprobantes de ese mismo respaldo.
+4. Lo que se pagó después del respaldo no está en la base restaurada. Revisar los pagos
+   recibidos en la billetera desde la hora del respaldo, compararlos con las órdenes de la
+   plataforma (cada una lleva el hash en `transaction_id`) y despachar a mano lo que falte.
+5. Iniciar el sidecar y revisar `/agentpos/health`.
+
+## El RPC de Stellar no responde
+
+Qué pasó: `AGENTPOS_RPC_URL` (o el RPC público de testnet) no responde. No afecta el cobro, que
+pasa por el facilitador. Afecta a lo que lee la red directamente:
+
+- Con `stellar8004` activado y una regla que exige agente registrado, los agentes reciben
+  `AGENT_REGISTRY_UNAVAILABLE` (503) y no se cobra nada. Sin esa regla, la venta sigue.
+- El feedback queda pendiente y se reintenta solo (`agentpos feedback`).
+
+1. Confirmar con `curl` que el RPC no responde.
+2. Cambiar `AGENTPOS_RPC_URL` a otro proveedor y reiniciar el sidecar.
+3. `agentpos feedback run` escribe lo que quedó pendiente.
+>>>>>>> main
 
 ## PAYMENT_DECLINED (advertencia)
 

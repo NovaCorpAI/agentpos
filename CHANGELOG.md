@@ -44,6 +44,13 @@ All public packages share one version. Dates are the day the tag was pushed.
   `/health` reports the feedback queue.
 - Store, fix: the alert webhook is tried three times, and an answer that is not 2xx counts as a
   failure. One lost request used to lose the alert.
+- Release: the workflow publishes only a commit of `main` whose CI run is green, and waits for
+  it. 0.1.8 and 0.1.9 were tagged seconds after merging, before the testnet jobs had reported.
+- Release: `release:check --registry` refuses to start when a public package is not on npm yet,
+  instead of stopping half way with some packages already published.
+- CI: a merge to `main` no longer cancels the run of the merge before it, and the testnet jobs
+  fail on `main` when the facilitator key is missing instead of ending green untested.
+- Store: `agentpos backup` copies the receipt signing key next to the database.
 
 ## 0.1.9 (2026-11-30)
 

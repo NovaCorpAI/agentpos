@@ -1,7 +1,14 @@
 /**
  * `npx agentpos` (SPEC 01): init | scan | confirm | publish | status | serve.
  */
-import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import { Command } from "commander";
 import * as p from "@clack/prompts";
@@ -34,6 +41,7 @@ import {
 import type { ProxyTarget } from "./proxy.js";
 import { loadEvidence, verifyEvidence } from "./receipt-verify.js";
 import type { EvidenceReport } from "./receipt-verify.js";
+import { RECEIPT_KEY_FILE } from "./receipt-key.js";
 import { SiteStorage } from "./storage.js";
 
 function loadDotEnv(cwd: string): void {
@@ -815,7 +823,9 @@ program
 // ---------------------------------------------------------------------------
 program
   .command("backup")
-  .description("Consistent backup of the local database (SQLite VACUUM INTO)")
+  .description(
+    "Consistent backup of the local database, with the receipt signing key next to it",
+  )
   .argument("[dir]", "destination directory", "./backups")
   .action((dir: string) => {
     const cwd = program.opts<{ cwd: string }>().cwd;
@@ -829,9 +839,36 @@ program
       const c = storage.counts();
       storage.close();
       console.log(pc.green(`backup written: ${dest}`));
+      // The database without its receipt key is half a backup: restored alone, the store
+      // signs with a new key, the receipt chain breaks at that point, and feedback written
+      // with the old key can no longer be continued.
+      const keyFile = resolve(cwd, site.dataDir, RECEIPT_KEY_FILE);
+      if (process.env.AGENTPOS_RECEIPT_SECRET) {
+        console.log(
+          pc.yellow(
+            "receipt key: it comes from AGENTPOS_RECEIPT_SECRET, so it is not in this backup. Keep that value with it.",
+          ),
+        );
+      } else if (existsSync(keyFile)) {
+        const keyDest = resolve(cwd, dir, `receipt-signer-${stamp}.json`);
+        copyFileSync(keyFile, keyDest);
+        try {
+          chmodSync(keyDest, 0o600);
+        } catch {
+          // Windows ACLs do not map onto POSIX modes.
+        }
+        console.log(pc.green(`receipt key copied: ${keyDest}`));
+        console.log(
+          pc.dim(
+            "It signs your receipts and your agent feedback. It holds no payments. Keep it as private as the database.",
+          ),
+        );
+      } else {
+        console.log(pc.dim("receipt key: none yet (it is created with the first receipt)."));
+      }
       console.log(
         pc.dim(
-          `items=${c.items} orders=${c.orders} payments=${c.payments}. Restore: copy over ${site.dataDir}/agentpos.sqlite with the sidecar stopped.`,
+          `items=${c.items} orders=${c.orders} payments=${c.payments}. Restore, with the sidecar stopped: copy the database over ${site.dataDir}/agentpos.sqlite and the key over ${site.dataDir}/receipt-signer.json.`,
         ),
       );
     } catch (err) {

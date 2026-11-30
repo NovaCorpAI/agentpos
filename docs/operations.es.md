@@ -441,6 +441,11 @@ npx @agentpos/site receipts export --from 2026-08-01 --to 2026-08-31 -o agosto.j
 El comprador recibe su propia copia en `GET /agentpos/orders/<orderId>/receipt`, y un comprobante
 suelto también se puede pedir por hash en `/agentpos/receipts/<hash>`.
 
+`agentpos backup` escribe la base y, junto a ella, una copia de la llave de comprobantes
+(`receipt-signer-<fecha>.json`). Guarda las dos juntas: una base restaurada sin su llave hace que
+la tienda firme con una nueva, y la cadena de comprobantes se rompe en ese punto. Si la llave
+viene de `AGENTPOS_RECEIPT_SECRET`, no está en el respaldo; guarda ese valor junto con él.
+
 **La verificación es local y no necesita a nadie.** Un comprobante es JSON: se recalcula SHA-256
 sobre el JSON canónico de `body` y se compara `signature` contra `body.store.signer` (Ed25519). En
 código:

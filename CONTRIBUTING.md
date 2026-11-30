@@ -84,6 +84,22 @@ workflow after a partial failure is safe. It publishes through npm trusted publi
 package on npmjs.com trusts this repository, `release.yml` and the `npm` environment, so no npm
 token exists anywhere. Only maintainers can push a `v*` tag; contributors never need anything.
 
+The workflow publishes only a commit of `main` whose CI run is green, and waits for that run
+if it is still going. The jobs that touch testnet run on `main` only, so a pull request that
+passed can still fail there: tag after `main` is green, not right after merging.
+
+### A new package
+
+Trusted publishing cannot create a package. The first version of a new public package has to
+be published once by hand, and the release refuses to start until it is
+(`release:check --registry`):
+
+1. `cd packages/<name> && npm publish --access public --provenance=false`, logged in to npm.
+2. On npmjs.com, in the package's settings, add the trusted publisher: repository
+   `NovaCorpAI/agentpos`, workflow `release.yml`, environment `npm`, allowed to publish.
+3. Release as usual. npm asks for one publish through the workflow within two days to
+   validate the publisher.
+
 Sibling packages depend on each other with `workspace:^`, which npm sees as `^0.2.0`: a patch
 of `@agentpos/core` does not force a republish of everything that uses it. `agentpos` and
 `agentpos-buyer` are unscoped wrappers that only re-export the binaries of `@agentpos/site`
