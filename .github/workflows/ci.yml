@@ -55,6 +55,10 @@ jobs:
         with:
           workspaces: contracts
       - uses: stellar/stellar-cli@f2a7b74175c34585f3b30a1abf42a2d41cbcc390 # v30.0.1
+        # The action reads the version to install from its own tag. Pinned to a commit, it
+        # has to be told.
+        with:
+          version: v30.0.1
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
       - name: Build WASM
@@ -206,6 +210,10 @@ jobs:
         with:
           workspaces: contracts
       - uses: stellar/stellar-cli@f2a7b74175c34585f3b30a1abf42a2d41cbcc390 # v30.0.1
+        # The action reads the version to install from its own tag. Pinned to a commit, it
+        # has to be told.
+        with:
+          version: v30.0.1
       - name: Build WASM
         working-directory: contracts
         run: stellar contract build
