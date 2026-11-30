@@ -2,6 +2,13 @@
 
 All public packages share one version. Dates are the day the tag was pushed.
 
+## 0.1.9 (2026-11-30)
+
+- No code changes. `@agentpos/stellar8004` is now published by the release workflow like every
+  other package, so this version carries its provenance attestation. Its first version, 0.1.8,
+  was published by hand because npm does not accept trusted publishing for a package that does
+  not exist yet.
+
 ## 0.1.8 (2026-11-30)
 
 - New package `@agentpos/stellar8004`: agent identity and reputation on Stellar 8004 for any
