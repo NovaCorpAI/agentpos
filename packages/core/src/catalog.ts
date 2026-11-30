@@ -238,7 +238,15 @@ export interface Order {
    * Set when a settled payment does not match the quoted terms (amount, asset, payTo, network).
    * The payment is kept, the platform order is NOT created, and an alert is raised (G1).
    */
-  hold?: { reason: "PAYMENT_MISMATCH"; details: Record<string, unknown>; at: string };
+  hold?: {
+    /**
+     * `PAYMENT_MISMATCH`: paid, but not what was quoted. `SETTLEMENT_UNRECORDED`: a payment
+     * settled and the store could not record it.
+     */
+    reason: "PAYMENT_MISMATCH" | "SETTLEMENT_UNRECORDED";
+    details: Record<string, unknown>;
+    at: string;
+  };
   /**
    * The rail this order is being paid on when it is not x402, with the terms the rail quoted
    * (a card rail's transaction token, for instance). Set when the order begins on that rail.

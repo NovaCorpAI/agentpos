@@ -159,6 +159,30 @@ el monto y `candidateOrders`: las órdenes que siguen esperando pago con el mism
 4. `/agentpos/health` muestra la cuenta en `networks[].reconciliation.paymentsWithoutOrder`, y
    `error` cuando la última pasada no pudo leer la cadena.
 
+## Un pago se liquidó y no se pudo registrar
+
+El mismo aviso, `PAYMENT_WITHOUT_ORDER`, en cualquier red: el facilitador liquidó el pago y la
+tienda después no pudo anotarlo (por ejemplo, la base de datos rechazó la escritura). `details`
+trae `cartId`, `txHash` y `reason`. La orden queda `pending_payment` con
+`hold.reason = SETTLEMENT_UNRECORDED`, y el barrido de órdenes nunca la marca como expirada.
+
+1. Abre el hash en el explorador y confirma que el dinero está en tu wallet.
+2. Corrige la causa que nombra `reason` (disco lleno, base bloqueada).
+3. Despacha la orden a mano con los datos de `/agentpos/orders/<id>` y anota el hash, o
+   reembolsa al comprador.
+
+## Pagado dos veces: DUPLICATE_PAYMENT
+
+Un carro se paga una vez. Pedir el pago de un carro ya pagado recibe `CART_ALREADY_PAID` con la
+orden que ya existe, y un segundo pago firmado que llega mientras el primero se está liquidando
+recibe `PAYMENT_IN_PROGRESS`; ninguno de los dos se cobra. Si un segundo pago se liquida de todos
+modos, la orden queda exactamente como estaba, no se crea otra orden en la plataforma, un
+comprobante `order.held` registra el segundo hash, y `DUPLICATE_PAYMENT` (crítica) te avisa que
+hay que reembolsarlo:
+
+1. Abre `details.secondTxHash` en el explorador y confirma el monto y quién pagó.
+2. Reembolsa ese segundo pago al comprador.
+
 ## Pago rechazado: PAYMENT_DECLINED
 
 El facilitador rechazó un pago firmado sin dar una razón documentada. En el Facilitator Service de

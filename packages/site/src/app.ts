@@ -229,6 +229,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   OUT_OF_STOCK: 409,
   ITEM_NOT_PUBLISHED: 409,
   REQUOTE_REQUIRED: 409,
+  CART_ALREADY_PAID: 409,
+  PAYMENT_IN_PROGRESS: 409,
   SHIPPING_REQUIRED: 422,
   MIXED_PAYTO: 422,
   INVALID_AMOUNT: 422,
@@ -587,10 +589,16 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
         externalOrderId: order.externalOrderId,
       });
     } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
       logger.error("settle.after_hook_failed", {
         cartId,
-        error: err instanceof Error ? err.message : String(err),
+        txHash: ctx.result.transaction,
+        error: reason,
       });
+      // The payment is settled. Failing quietly here would leave money with no order.
+      await checkout
+        .reportUnrecordedSettlement(cartId, ctx.result.transaction, reason)
+        .catch(() => undefined);
     }
   });
   resourceServer.onSettleFailure(async (ctx) => {
@@ -1043,6 +1051,8 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
   // --- checkout (x402 protected) --------------------------------------------
   // 1. Rate limits, then validate and RE-QUOTE the cart before the payment middleware, so agents
   //    get precise errors (404/410/409) instead of a 402, and no stale terms ever reach settle.
+  /** Carts with a signed payment between verify and settle, so a second one cannot start. */
+  const payingCarts = new Set<string>();
   app.use(`${base}/checkout`, rateLimit(ipCheckoutLimiter, clientIp, "checkout"));
   app.use(`${base}/checkout`, async (c, next) => {
     if (c.req.method !== "POST")
@@ -1085,12 +1095,48 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
         429,
       );
     }
+    // A cart is paid once. Asking again, with or without a payment attached, gets the order
+    // that already exists and never a new charge: an agent that lost the first response and
+    // retries must not pay twice.
+    const alreadyPaid = checkout.paidOrderForCart(cartId);
+    if (alreadyPaid) {
+      return errorResponse(
+        c,
+        new AgentPOSError("CART_ALREADY_PAID", "This cart is already paid", {
+          hint: "Nothing was charged again. Read the order; do not pay this cart a second time.",
+          details: {
+            orderId: alreadyPaid.id,
+            txHash: alreadyPaid.payment?.txHash,
+            order: `${siteUrl}${base}/orders/${alreadyPaid.id}`,
+          },
+        }),
+      );
+    }
+    // Two signed payments for the same cart at the same moment: the second waits its turn, and
+    // by then the cart is paid. Only requests that carry a payment take the lock.
+    const signedPayment =
+      c.req.header("payment-signature") !== undefined || c.req.header("x-payment") !== undefined;
+    if (signedPayment) {
+      if (payingCarts.has(cartId)) {
+        c.header("Retry-After", "2");
+        return errorResponse(
+          c,
+          new AgentPOSError("PAYMENT_IN_PROGRESS", "A payment for this cart is being settled", {
+            hint: "Do not sign another payment. Wait and read the order.",
+            retryable: true,
+            details: { cartId },
+          }),
+        );
+      }
+      payingCarts.add(cartId);
+    }
     try {
       // Identity was established when the cart was quoted; here we only re-read the registry, so
       // a key revoked in between cannot pay (M3).
       identity.recheck(checkout.getCart(cartId).agent);
       const gate = await checkout.gateForPayment(cartId);
       if (gate.status === "pending_approval") {
+        if (signedPayment) payingCarts.delete(cartId);
         // 202: accepted, waiting on a human. No 402 is issued, so the agent is never charged
         // for an order the merchant has not approved.
         return c.json(
@@ -1107,9 +1153,14 @@ export function createAgentPOSApp(deps: AgentPOSDeps): AgentPOSSite {
         );
       }
     } catch (err) {
+      if (signedPayment) payingCarts.delete(cartId);
       return errorResponse(c, err);
     }
-    await next();
+    try {
+      await next();
+    } finally {
+      if (signedPayment) payingCarts.delete(cartId);
+    }
   });
 
   // 2. x402: price and payTo come from the cart (dynamic), asset from config, amounts stay integers.
