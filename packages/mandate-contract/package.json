@@ -37,7 +37,8 @@
     "deploy:testnet": "tsx scripts/deploy-testnet.ts",
     "gate:x402": "tsx scripts/gate-x402.ts",
     "e2e:purchase": "tsx scripts/e2e-purchase.ts",
-    "e2e:reputation": "tsx scripts/e2e-reputation.ts"
+    "e2e:reputation": "tsx scripts/e2e-reputation.ts",
+    "keep-alive": "tsx scripts/keep-alive.ts"
   },
   "dependencies": {
     "@agentpos/core": "workspace:^",
