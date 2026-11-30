@@ -156,6 +156,8 @@ export class CheckoutService {
   private approvals: ApprovalService | undefined;
   private receipts: ReceiptChain | undefined;
   private settledHook: ((order: Order, receipt: Receipt) => void) | undefined;
+  private readonly pushing = new Map<string, Promise<Order>>();
+  private retrying: Promise<Order[]> | undefined;
 
   constructor(private readonly opts: CheckoutOptions) {
     this.attempts = opts.connectorAttempts ?? 3;
@@ -997,7 +999,20 @@ export class CheckoutService {
     return out;
   }
 
-  private async pushToConnector(order: Order): Promise<Order> {
+  /**
+   * One push per order at a time. The settlement, the retry worker, the dashboard and the CLI
+   * can all ask for the same order; without this, a slow platform got the same order posted
+   * by each of them.
+   */
+  private pushToConnector(order: Order): Promise<Order> {
+    const inFlight = this.pushing.get(order.id);
+    if (inFlight) return inFlight;
+    const push = this.pushOnce(order).finally(() => this.pushing.delete(order.id));
+    this.pushing.set(order.id, push);
+    return push;
+  }
+
+  private async pushOnce(order: Order): Promise<Order> {
     if (order.externalOrderId || !order.payment || order.hold) return order;
     const log = this.logger.child({ traceId: order.traceId, orderId: order.id });
     let attempts = order.connectorError?.attempts ?? 0;
@@ -1089,7 +1104,16 @@ export class CheckoutService {
    * Persistent retry loop (G1): called periodically by the worker. Backoff grows with attempts
    * (30s, 1m, 2m, ... capped at 30m); an order older than `stallAfterMs` raises a stall alert.
    */
-  async retryPending(now = Date.now(), stallAfterMs = 60 * 60_000): Promise<Order[]> {
+  retryPending(now = Date.now(), stallAfterMs = 60 * 60_000): Promise<Order[]> {
+    // The worker ticks on a timer that does not wait for the previous pass: a pass that is
+    // still running is the one everybody gets.
+    this.retrying ??= this.retryPass(now, stallAfterMs).finally(() => {
+      this.retrying = undefined;
+    });
+    return this.retrying;
+  }
+
+  private async retryPass(now: number, stallAfterMs: number): Promise<Order[]> {
     const retried: Order[] = [];
     for (const order of this.stuckOrders()) {
       const attempts = order.connectorError?.attempts ?? 0;

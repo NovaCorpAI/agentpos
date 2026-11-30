@@ -105,6 +105,7 @@ describe("WooCommerceConnector", () => {
   it("creates a paid order with on-chain metadata and returns the admin url", async () => {
     let sent: Record<string, unknown> | undefined;
     const fetchImpl = mockFetch({
+      "/orders?after=": () => ({ body: [] }),
       "/orders": (init) => {
         sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
         return { status: 201, body: { id: 77, status: "processing" } };
@@ -357,6 +358,7 @@ describe("WooCommerceConnector", () => {
     const fetchImpl = mockFetch({
       "/products/301": () => ({ body: { id: 301, type: "variation", parent_id: 30 } }),
       "/products/12": () => ({ body: { id: 12, type: "simple", parent_id: 0 } }),
+      "/orders?after=": () => ({ body: [] }),
       "/orders": (init) => {
         sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
         return { status: 201, body: { id: 88, status: "processing" } };
@@ -379,10 +381,7 @@ describe("WooCommerceConnector", () => {
     });
     const res = await c.createOrder({
       orderId: "ord_2",
-      lines: [
-        { ...line("cuadro", "301", 1), note: "Dedication: for Ada" },
-        line("mug", "12", 2),
-      ],
+      lines: [{ ...line("cuadro", "301", 1), note: "Dedication: for Ada" }, line("mug", "12", 2)],
       totalUsdc: usdc("2"),
       payment: {
         txHash: "def",
@@ -408,5 +407,110 @@ describe("WooCommerceConnector", () => {
 
   it("strips html", () => {
     expect(stripHtml("<p>Hello&nbsp;<b>world</b> &amp; more</p>")).toBe("Hello world & more");
+  });
+});
+
+describe("one payment, one WooCommerce order", () => {
+  const input = {
+    orderId: "ord_1",
+    lines: [
+      {
+        itemId: "mug",
+        externalId: "12",
+        title: "Mug",
+        quantity: 1,
+        unitPriceUsdc: usdc("9.9"),
+        lineTotalUsdc: usdc("9.9"),
+        physical: false,
+      },
+    ],
+    totalUsdc: usdc("9.9"),
+    payment: {
+      txHash: "abc",
+      network: "stellar:testnet",
+      asset: "USDC",
+      amountMinor: usdc("9.9"),
+      ts: "2026-11-30T12:00:00.000Z",
+    },
+    createdAt: "2026-11-30T11:59:00.000Z",
+  };
+  const connectorWith = (fetchImpl: typeof globalThis.fetch, timeoutMs?: number) =>
+    new WooCommerceConnector({
+      baseUrl: "https://shop.example",
+      consumerKey: "k",
+      consumerSecret: "s",
+      fetchImpl,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+
+  it("uses the order an earlier attempt created instead of creating another", async () => {
+    let posts = 0;
+    let listed = "";
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts += 1;
+        return Response.json({ id: 99, status: "processing" }, { status: 201 });
+      }
+      if (String(url).includes("/orders?after=")) {
+        listed = String(url);
+        return Response.json([
+          { id: 70, transaction_id: "another", meta_data: [] },
+          { id: 77, transaction_id: "abc", meta_data: [] },
+        ]);
+      }
+      return Response.json({ id: 12, type: "simple", parent_id: 0 });
+    });
+    const result = await connectorWith(fetchImpl as typeof globalThis.fetch).createOrder(input);
+    expect(result.externalOrderId).toBe("77");
+    expect(posts).toBe(0);
+    // It looks from shortly before the payment, in UTC.
+    expect(listed).toContain(`after=${encodeURIComponent("2026-11-30T11:49:00.000Z")}`);
+    expect(listed).toContain("dates_are_gmt=true");
+  });
+
+  it("recognises its order by the AgentPOS order id in the meta as well", async () => {
+    let posts = 0;
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "POST") posts += 1;
+      if (String(url).includes("/orders?after=")) {
+        return Response.json([
+          {
+            id: 81,
+            transaction_id: "",
+            meta_data: [{ key: "_agentpos_order_id", value: "ord_1" }],
+          },
+        ]);
+      }
+      return Response.json({ id: 12, type: "simple", parent_id: 0 });
+    });
+    const result = await connectorWith(fetchImpl as typeof globalThis.fetch).createOrder(input);
+    expect(result.externalOrderId).toBe("81");
+    expect(posts).toBe(0);
+  });
+
+  it("does not create an order when it cannot look for an existing one", async () => {
+    let posts = 0;
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "POST") posts += 1;
+      if (String(url).includes("/orders?after=")) {
+        return Response.json({ message: "down" }, { status: 503 });
+      }
+      return Response.json({ id: 12, type: "simple", parent_id: 0 });
+    });
+    await expect(
+      connectorWith(fetchImpl as typeof globalThis.fetch).createOrder(input),
+    ).rejects.toMatchObject({ retryable: true });
+    expect(posts).toBe(0);
+  });
+
+  it("gives up on a store that does not answer, and says the request may have been applied", async () => {
+    const fetchImpl = ((_url: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason as Error));
+      })) as typeof globalThis.fetch;
+    const attempt = connectorWith(fetchImpl, 30).createOrder(input);
+    await expect(attempt).rejects.toBeInstanceOf(AgentPOSError);
+    await expect(attempt).rejects.toMatchObject({ retryable: true });
+    await expect(attempt).rejects.toThrow(/did not answer/);
   });
 });
