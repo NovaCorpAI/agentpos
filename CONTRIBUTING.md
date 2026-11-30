@@ -88,6 +88,16 @@ The workflow publishes only a commit of `main` whose CI run is green, and waits 
 if it is still going. The jobs that touch testnet run on `main` only, so a pull request that
 passed can still fail there: tag after `main` is green, not right after merging.
 
+### What the repository enforces
+
+Set in the repository's rulesets since 2026-11-30, so it does not depend on anyone remembering:
+
+- `main` only changes through a pull request whose `verify` and `contracts` checks passed. No
+  direct pushes, no force pushes, no deleting it. No review is required: the checks are.
+- `v*` tags can be created, moved or deleted only by a repository admin.
+- The `npm` environment, which is what lets the release workflow publish, can only be used
+  from a `v*` tag.
+
 ### Pinned actions
 
 Every action in `.github/workflows/` is pinned to a commit, with its tag in a comment, and the
