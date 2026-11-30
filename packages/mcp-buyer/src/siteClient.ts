@@ -1,8 +1,8 @@
 /**
  * HTTP client for AgentPOS sites (and, later, any UCP/ACP/x402 site through the adapter).
  */
-import { AgentPOSError, formatUsdc, usdcFromMinor } from "@agentpos/core";
-import type { Address, BuyerContact, CartLine, UsdcMinor } from "@agentpos/core";
+import { AgentPOSError, ERROR_CODES, formatUsdc, usdcFromMinor } from "@agentpos/core";
+import type { Address, BuyerContact, CartLine, ErrorCode, UsdcMinor } from "@agentpos/core";
 
 export interface SiteInfo {
   url: string;
@@ -130,8 +130,13 @@ async function readJson(res: Response, what: string): Promise<Record<string, unk
       "SHIPPING_REQUIRED",
       "ORDER_NOT_FOUND",
     ] as const;
+    // A refusal about who is buying or what the merchant allows keeps its own code: the agent
+    // can only act on "register first" or "reduce the cart" if it is told which one it was.
+    const refusal: ErrorCode | undefined = ERROR_CODES.find(
+      (k) => k === code && /^(POLICY|AGENT)_/.test(k),
+    );
     throw new AgentPOSError(
-      known.find((k) => k === code) ?? "SITE_UNREACHABLE",
+      known.find((k) => k === code) ?? refusal ?? "SITE_UNREACHABLE",
       err?.message ?? `${what} failed (${res.status})`,
       {
         hint: err?.hint ?? "The site answered with an error; see details.",
@@ -431,15 +436,30 @@ export class SiteClient {
     )) as unknown as SiteItem;
   }
 
-  async createCart(items: CartLine[], buyer?: BuyerContact, shipping?: Address): Promise<SiteCart> {
-    const res = await this.fetchImpl(`${this.base}${this.basePath}/cart`, {
+  /**
+   * `identify` returns the headers that say who is asking (a request signature, a registry
+   * id). It gets the request exactly as it will be sent, because the signature covers it.
+   */
+  async createCart(
+    items: CartLine[],
+    buyer?: BuyerContact,
+    shipping?: Address,
+    identify?: (request: { method: string; url: string; body: string }) => Record<string, string>,
+  ): Promise<SiteCart> {
+    const url = `${this.base}${this.basePath}/cart`;
+    const body = JSON.stringify({
+      items,
+      ...(buyer ? { buyer } : {}),
+      ...(shipping ? { shipping } : {}),
+    });
+    const res = await this.fetchImpl(url, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({
-        items,
-        ...(buyer ? { buyer } : {}),
-        ...(shipping ? { shipping } : {}),
-      }),
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        ...(identify ? identify({ method: "POST", url, body }) : {}),
+      },
+      body,
       signal: AbortSignal.timeout(20_000),
     });
     return (await readJson(res, "cart")) as unknown as SiteCart;

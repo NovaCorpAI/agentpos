@@ -46,6 +46,20 @@ export const mandateAccountSchema = z.object({
 });
 export type MandateAccountLink = z.output<typeof mandateAccountSchema>;
 
+/**
+ * The agent's entry in the Stellar 8004 identity registry. The profile's own key owns it, so
+ * signing a request with that key is what proves the claim to a store.
+ */
+export const agentRegistrySchema = z.object({
+  /** CAIP-2 network of the registry. */
+  network: z.string().min(1),
+  agentId: z.number().int().nonnegative(),
+  /** Transaction that registered the agent. */
+  txHash: z.string().optional(),
+  registeredAt: z.string().optional(),
+});
+export type AgentRegistryLink = z.output<typeof agentRegistrySchema>;
+
 export const profileSchema = z.object({
   name: z.string().regex(/^[a-z0-9-]+$/),
   network: z.enum(["testnet", "mainnet"]).default("testnet"),
@@ -56,6 +70,8 @@ export const profileSchema = z.object({
   mandate: mandateSchema,
   /** When set, payments come from this account instead of the profile's own wallet. */
   mandateAccount: mandateAccountSchema.optional(),
+  /** When set, the agent identifies itself to stores by this registry entry. */
+  agentRegistry: agentRegistrySchema.optional(),
   buyer: buyerContactSchema.optional(),
   shipping: addressSchema.optional(),
   /** Store URLs the agent may search by default. */

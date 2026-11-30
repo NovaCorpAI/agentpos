@@ -13,6 +13,7 @@ import {
   readMandateSession,
 } from "@agentpos/core";
 import type { MandateSessionState } from "@agentpos/core";
+import { Stellar8004, Stellar8004Error, profileFromDataUri } from "@agentpos/stellar8004";
 import {
   approve,
   listPending,
@@ -34,6 +35,15 @@ function report(err: unknown): void {
     console.error(pc.red(`\n${err.code}: ${err.message}`));
     console.error(pc.dim(`hint: ${err.hint}`));
   } else console.error(pc.red(String(err)));
+}
+
+/** A registry error, in the shape every other command reports. */
+function toAgentPOSError(err: Stellar8004Error): AgentPOSError {
+  return new AgentPOSError(
+    err.retryable ? "AGENT_REGISTRY_UNAVAILABLE" : "CONFIG_INVALID",
+    err.message,
+    { hint: err.hint, retryable: err.retryable },
+  );
 }
 
 function die(err: unknown): never {
@@ -326,6 +336,111 @@ program
       }
     },
   );
+
+program
+  .command("agent")
+  .description(
+    "The agent's public identity: register it in the Stellar 8004 registry so stores can check who buys",
+  )
+  .argument("<action>", "register | show | forget")
+  .option("--name <text>", "public name of the agent (software, not a person)")
+  .option("--description <text>", "one public sentence about what the agent does")
+  .option("--uri <uri>", "use this agent URI instead of the profile packed as a data URI")
+  .action(async (action: string, opts: { name?: string; description?: string; uri?: string }) => {
+    try {
+      const profile = loadProfile(program.opts<{ profile: string }>().profile);
+      const caip2 = profile.network === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
+      if (action === "forget") {
+        delete profile.agentRegistry;
+        saveProfile(profile);
+        return console.log(
+          pc.green("forgotten here: carts go out without the registry id") +
+            pc.dim("\nThe entry itself stays in the registry. It is public and permanent."),
+        );
+      }
+      if (action === "show") {
+        const entry = profile.agentRegistry;
+        if (!entry) {
+          console.log("agent registry: (not registered)");
+          return console.log(pc.dim("Register with: agentpos-buyer agent register"));
+        }
+        console.log(`agent ${entry.agentId} on ${entry.network}, owned by ${profile.address}`);
+        const registry = new Stellar8004({
+          network: entry.network,
+          rpcUrl: process.env.AGENTPOS_RPC_URL,
+        });
+        const [agent, summary] = await Promise.all([
+          registry.getAgent(entry.agentId),
+          registry.summary(entry.agentId),
+        ]);
+        if (!agent) return console.log(pc.red("the registry has no such agent"));
+        console.log(`owner in the registry: ${agent.owner}`);
+        if (agent.owner !== profile.address)
+          console.log(pc.red("that is not this profile's key: stores will refuse the claim"));
+        const publicProfile = agent.uri ? profileFromDataUri(agent.uri) : undefined;
+        console.log(
+          publicProfile
+            ? `public profile:\n${JSON.stringify(publicProfile, null, 2)}`
+            : `agent URI: ${agent.uri ?? "(none)"}`,
+        );
+        console.log(
+          `reputation: ${summary.count} record(s) from ${summary.reviewers.length} author(s)` +
+            (summary.count > 0
+              ? `, average ${Number(summary.value) / 10 ** summary.decimals}`
+              : ""),
+        );
+        return;
+      }
+      if (action !== "register") {
+        throw new AgentPOSError("CONFIG_INVALID", `Unknown action '${action}'`, {
+          hint: "agentpos-buyer agent register | show | forget",
+        });
+      }
+      if (profile.agentRegistry?.network === caip2) {
+        throw new AgentPOSError(
+          "CONFIG_INVALID",
+          `This profile is already agent ${profile.agentRegistry.agentId} on ${caip2}`,
+          {
+            hint: "A second registration would start a second reputation from zero. Run `agentpos-buyer agent forget` first if that is what you want.",
+          },
+        );
+      }
+      let passphrase = process.env.AGENTPOS_BUYER_PASSPHRASE;
+      if (!passphrase) {
+        const typed = await p.password({ message: "Wallet passphrase (signs the registration)" });
+        if (p.isCancel(typed)) return;
+        passphrase = typed;
+      }
+      const service = new BuyerService({ profile, passphrase });
+      const preview = opts.uri ? undefined : await service.agentProfile(opts);
+      if (preview) {
+        console.log(pc.dim("This goes on chain, public and permanent:"));
+        console.log(JSON.stringify(preview, null, 2));
+      }
+      const registered = await service.registerAgent({
+        ...opts,
+        ...(opts.uri ? { agentUri: opts.uri } : {}),
+      });
+      profile.agentRegistry = {
+        network: registered.network,
+        agentId: registered.agentId,
+        txHash: registered.txHash,
+        registeredAt: new Date().toISOString(),
+      };
+      saveProfile(profile);
+      console.log(pc.green(`registered: agent ${registered.agentId} on ${registered.network}`));
+      console.log(pc.dim(`tx ${registered.txHash}`));
+      console.log(
+        pc.dim(
+          "From now on this profile signs its cart requests and sends that id, so a store can check it on the network.",
+        ),
+      );
+    } catch (err) {
+      // Same reason as `account`: this command has talked to the network.
+      report(err instanceof Stellar8004Error ? toAgentPOSError(err) : err);
+      process.exitCode = 1;
+    }
+  });
 
 program
   .command("pending")
