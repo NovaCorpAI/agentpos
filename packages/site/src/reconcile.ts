@@ -9,7 +9,7 @@
  * The chain side comes from the rail as a `PaymentWatcher`, so this file imports no network.
  */
 import type { Logger, UsdcMinor } from "@agentpos/core";
-import { formatUsdc, silentLogger } from "@agentpos/core";
+import { formatUsdc, silentLogger, usdcFromMinor } from "@agentpos/core";
 import type { AlertEvent, AlertSink } from "./checkout.js";
 import type { SiteStorage } from "./storage.js";
 
@@ -56,6 +56,23 @@ export interface PaymentReconcilerOptions {
   graceMs?: number;
   logger?: Logger;
   alert?: AlertSink;
+  /**
+   * Keeps what is still unmatched across restarts. Without it a restart forgot the payments
+   * it was watching, and a restart is exactly when one goes missing.
+   */
+  state?: { load: () => string | undefined; save: (value: string) => void };
+}
+
+/** An unmatched payment that was already reported is forgotten after this long. */
+const FORGET_ALERTED_AFTER_MS = 7 * 24 * 3600_000;
+
+interface StoredUnresolved {
+  network: string;
+  txHash: string;
+  amountMinor: string;
+  from: string;
+  firstSeen: number;
+  alerted: boolean;
 }
 
 export class PaymentReconciler {
@@ -71,6 +88,49 @@ export class PaymentReconciler {
     this.alert = opts.alert ?? (() => {});
     for (const { network } of opts.watchers) {
       this.status.set(network, { network, paymentsWithoutOrder: 0 });
+    }
+    this.restore();
+  }
+
+  private restore(): void {
+    try {
+      const raw = this.opts.state?.load();
+      if (!raw) return;
+      for (const item of JSON.parse(raw) as StoredUnresolved[]) {
+        this.unresolved.set(`${item.network}:${item.txHash.toLowerCase()}`, {
+          network: item.network,
+          payment: {
+            txHash: item.txHash,
+            amountMinor: usdcFromMinor(item.amountMinor),
+            from: item.from,
+          },
+          firstSeen: item.firstSeen,
+          alerted: item.alerted,
+        });
+      }
+    } catch (err) {
+      this.logger.warn("reconcile.state_unreadable", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private persist(): void {
+    if (!this.opts.state) return;
+    const items: StoredUnresolved[] = [...this.unresolved.values()].map((entry) => ({
+      network: entry.network,
+      txHash: entry.payment.txHash,
+      amountMinor: entry.payment.amountMinor.toString(),
+      from: entry.payment.from,
+      firstSeen: entry.firstSeen,
+      alerted: entry.alerted,
+    }));
+    try {
+      this.opts.state.save(JSON.stringify(items));
+    } catch (err) {
+      this.logger.warn("reconcile.state_not_saved", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -105,12 +165,18 @@ export class PaymentReconciler {
         continue;
       }
       if (now - entry.firstSeen < this.graceMs) continue;
+      // Reported long ago and never matched: the merchant has decided what it was by now.
+      if (entry.alerted && now - entry.firstSeen > FORGET_ALERTED_AFTER_MS) {
+        this.unresolved.delete(key);
+        continue;
+      }
       const s = this.status.get(entry.network);
       if (s) s.paymentsWithoutOrder += 1;
       if (entry.alerted) continue;
       entry.alerted = true;
       await this.raise(entry);
     }
+    this.persist();
     return this.report();
   }
 

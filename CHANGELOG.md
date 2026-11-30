@@ -52,6 +52,15 @@ All public packages share one version. Dates are the day the tag was pushed.
   fail on `main` when the facilitator key is missing instead of ending green untested.
 - Store: `agentpos backup` copies the receipt signing key next to the database.
 - CI: every GitHub Action is pinned to a commit, and the gitleaks image to a digest.
+- Store: a payment that settled on Stellar while the store died before recording it is now
+  noticed. The store reads from Horizon what the wallet in `payTo` received and raises
+  `PAYMENT_WITHOUT_ORDER` for money with no order behind it, as extra networks already did.
+  Where it stopped reading, and what is still unmatched, survive a restart.
+  `"reconcile": { "ownNetwork": false }` turns it off.
+- Store, fix: the per-IP limits can no longer be dodged by changing `X-Forwarded-For`. The
+  caller's address is the entry the proxy wrote, counted from the right by `rateLimit.proxyHops`
+  (1 by default; 2 behind a CDN and your own proxy; 0 when reached directly). Callers with no
+  address no longer share one bucket.
 
 ## 0.1.9 (2026-11-30)
 

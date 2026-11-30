@@ -46,11 +46,42 @@ export class TokenBucketLimiter {
   }
 }
 
-export function clientIp(c: Context): string {
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() ?? "unknown";
-  return c.req.header("x-real-ip") ?? c.req.header("cf-connecting-ip") ?? "unknown";
+/** The address of the connection itself, when the server exposes it (the Node sidecar does). */
+function socketAddress(c: Context): string | undefined {
+  const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+  return env?.incoming?.socket?.remoteAddress;
 }
+
+/**
+ * Who is calling, for the per-IP limits.
+ *
+ * `X-Forwarded-For` is a list every proxy appends to, and its left end is whatever the caller
+ * chose to send. Taking the first entry let anyone get a fresh limit per request by changing
+ * that header. The entry a trusted proxy wrote is counted from the right: with one proxy in
+ * front of the sidecar it is the last one, with two the one before it. `proxyHops` says how
+ * many proxies the merchant runs in front. With 0 the header is ignored and the connection's
+ * own address is used.
+ *
+ * Callers with no address at all used to share one bucket named "unknown", so a single noisy
+ * one could use up the limit for everybody; the connection's address is the fallback now.
+ */
+export function clientIpBehind(proxyHops: number): (c: Context) => string {
+  return (c) => {
+    const direct = socketAddress(c);
+    if (proxyHops <= 0) return direct ?? "unknown";
+    const forwarded = (c.req.header("x-forwarded-for") ?? "")
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (forwarded.length > 0) {
+      return forwarded[Math.max(0, forwarded.length - proxyHops)] as string;
+    }
+    return c.req.header("x-real-ip") ?? c.req.header("cf-connecting-ip") ?? direct ?? "unknown";
+  };
+}
+
+/** One proxy in front: the default deployment. */
+export const clientIp = clientIpBehind(1);
 
 export function rateLimit(
   limiter: TokenBucketLimiter,
