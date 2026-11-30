@@ -7,6 +7,8 @@
 export { signMandateAuthEntry, type MandateAuthorization } from "@agentpos/core";
 export {
   MandateContractError,
+  SESSION_RENT_LEDGERS,
+  payRent,
   deployContract,
   deployMandateAccount,
   getMandate,

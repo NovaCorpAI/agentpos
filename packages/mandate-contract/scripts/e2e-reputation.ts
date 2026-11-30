@@ -463,7 +463,7 @@ main().catch((error: unknown) => {
     String(error.details?.facilitatorReason).includes("fee_exceeds_maximum")
   ) {
     console.error(
-      "The facilitator refused the payment for its network fee. The first payment of a freshly deployed account costs more and sits at the facilitator's ceiling: run `pnpm e2e:mandate` once on this deployment, then this script again.",
+      "The facilitator refused the payment for its network fee. Most of that fee is storage rent: see Known limits in the package README.",
     );
   }
   if (error instanceof AgentPOSError) {
