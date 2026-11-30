@@ -65,6 +65,32 @@ otra orden en la plataforma, y queda un comprobante `order.held` con el segundo 
 2. Reembolsar ese segundo pago al comprador.
 3. El hash queda registrado: no puede pagar ningún otro carro.
 
+## BACKGROUND_JOB_FAILING (advertencia)
+
+Qué pasó: un trabajo en segundo plano falló tres veces seguidas. `details.job` dice cuál:
+`retry.loop` (reintento de órdenes pagadas sin orden en la plataforma), `order.sweep` (estado de
+las órdenes), `approval.sweep` (vencimiento de aprobaciones) o `reconcile.loop` (conciliación de
+redes extra). Se avisa una vez por racha; cuando el trabajo vuelve a funcionar, la cuenta parte
+de cero.
+
+1. Leer `details.error`. Casi siempre es la base (bloqueada, disco lleno) o la plataforma del
+   comercio que no responde.
+2. Corregir la causa. No hay que reiniciar: el trabajo sigue corriendo en su intervalo.
+3. Si era `retry.loop`, revisar `agentpos status`: las órdenes pagadas sin orden en la
+   plataforma se reintentan solas.
+
+## FEEDBACK_NOT_WRITTEN (advertencia)
+
+Qué pasó: la tienda no pudo escribir en Stellar 8004 el feedback de una orden liquidada. La
+orden está completa; lo que falta es el registro de reputación del agente. Llega al tercer
+intento fallido, y otra vez si se abandona (`details.status = failed`).
+
+1. Leer `details.error` y `details.hint`. Lo más común: la llave de comprobantes
+   (`details.author`) no tiene XLM para la comisión. Enviarle un poco.
+2. `agentpos feedback` muestra la cola; `agentpos feedback run` escribe lo pendiente.
+3. Si el registro lo rechazó (`REGISTRY_REJECTED`), no se reintenta: el agente ya no existe, o
+   la llave de la tienda es la dueña de ese agente.
+
 ## PAYMENT_DECLINED (advertencia)
 
 Qué pasó: el facilitador de una red rechazó un pago firmado sin razón documentada. En Circle es

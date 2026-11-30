@@ -18,6 +18,7 @@ import {
 import type { FeedbackInput, FeedbackRecord, TransactionSigner } from "@agentpos/stellar8004";
 import { retryDelayMs } from "./agent-registry.js";
 import type { AgentRegistry } from "./agent-registry.js";
+import type { AlertEvent } from "./checkout.js";
 import { createAgentPOSApp } from "./app.js";
 import type { AgentPOSSite } from "./app.js";
 import { parseSiteConfig } from "./config.js";
@@ -122,6 +123,7 @@ function makeSite(
   agentRegistry?: NonNullable<SiteConfigInput["policy"]>["agentRegistry"],
   enabled = true,
 ): AgentPOSSite {
+  alerts = [];
   const site = parseSiteConfig({
     siteUrl: "https://shop.test",
     displayName: "Test Shop",
@@ -139,9 +141,15 @@ function makeSite(
     connector,
     facilitator: stubFacilitator({ txHash: PAYMENT_TX }),
     receiptSecret: Keypair.random().secret(),
+    alert: (event) => {
+      alerts.push(event);
+    },
     ...(registry ? { agentRegistry: registry } : {}),
   });
 }
+
+/** Alerts raised by the last store built. */
+let alerts: AlertEvent[] = [];
 
 function cartRequest(options: { secret?: string; agentId?: number | string } = {}): Request {
   const headers: Record<string, string> = {
@@ -456,6 +464,16 @@ describe("feedback after a settled order", () => {
     const { orderId } = await buy(gate, cartRequest({ secret: agent.secret(), agentId: 167 }));
     await gate.agentFeedback?.process();
     expect(gate.agentFeedback?.forOrder(orderId)).toMatchObject({ status: "failed", attempts: 1 });
+    // A record that will never be written is not just a log line.
+    expect(alerts.at(-1)).toMatchObject({
+      severity: "warning",
+      code: "FEEDBACK_NOT_WRITTEN",
+      details: { orderId, agentId: 167, status: "failed" },
+    });
+    const health = (await (
+      await gate.fetch(new Request("https://shop.test/agentpos/health"))
+    ).json()) as { agentFeedback: { pending: number; failed: number } };
+    expect(health.agentFeedback).toMatchObject({ pending: 0, failed: 1 });
     await gate.agentFeedback?.process(new Date(Date.now() + 24 * 3600_000));
     expect(registry.written).toHaveLength(0);
   });

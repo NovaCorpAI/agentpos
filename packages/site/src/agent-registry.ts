@@ -271,7 +271,15 @@ export interface AgentFeedbackOptions {
   logger?: Logger;
   /** After this many failed attempts a job stops retrying. */
   maxAttempts?: number;
+  /**
+   * Called when a record needs a person: it failed for good, or it has failed
+   * `ATTENTION_AFTER_ATTEMPTS` times and is still being retried (an unfunded key, usually).
+   */
+  onAttention?: (job: FeedbackJob, hint: string | undefined) => void;
 }
+
+/** Failed attempts after which a record that is still retrying is reported once. */
+export const ATTENTION_AFTER_ATTEMPTS = 3;
 
 export class AgentFeedbackService {
   private readonly logger: Logger;
@@ -334,6 +342,14 @@ export class AgentFeedbackService {
 
   list(options?: { status?: FeedbackStatus; limit?: number }): FeedbackJob[] {
     return this.opts.store.list(options);
+  }
+
+  /** How many records wait to be written, and how many gave up. For `/health`. */
+  counts(): { pending: number; failed: number } {
+    return {
+      pending: this.opts.store.list({ status: "pending", limit: 1000 }).length,
+      failed: this.opts.store.list({ status: "failed", limit: 1000 }).length,
+    };
   }
 
   /** Writes the feedback that is due. Concurrent calls share one run. */
@@ -424,6 +440,13 @@ export class AgentFeedbackService {
         ...(known?.txHash ? { feedbackTxHash: known.txHash } : {}),
         nextAttemptAt: new Date(now.getTime() + retryDelayMs(attempts)).toISOString(),
       });
+      if (final || attempts === ATTENTION_AFTER_ATTEMPTS) {
+        try {
+          this.opts.onAttention?.(next, known?.hint);
+        } catch {
+          // Reporting must not break the queue.
+        }
+      }
       this.logger[final ? "error" : "warn"](
         final ? "feedback.failed" : "feedback.retry_scheduled",
         {

@@ -183,6 +183,22 @@ hay que reembolsarlo:
 1. Abre `details.secondTxHash` en el explorador y confirma el monto y quién pagó.
 2. Reembolsa ese segundo pago al comprador.
 
+## Un trabajo en segundo plano falla seguido: BACKGROUND_JOB_FAILING
+
+La tienda corre cuatro trabajos con temporizador: el reintento de órdenes pagadas que todavía no
+tienen orden en la plataforma, el barrido de estados, el vencimiento de aprobaciones y, con redes
+extra, la conciliación. Una falla es una línea de log. Tres seguidas levantan
+`BACKGROUND_JOB_FAILING` (advertencia), una vez por racha, con el trabajo y el error. Corrige la
+causa que nombra `details.error`; el trabajo sigue corriendo en su intervalo, así que no hace
+falta reiniciar.
+
+El webhook de alertas se intenta tres veces, y una respuesta que no es 2xx cuenta como falla.
+
+`FEEDBACK_NOT_WRITTEN` (advertencia) es la misma idea para el feedback que la tienda escribe en
+Stellar 8004: llega al tercer intento fallido de una orden, y otra vez si el registro se
+abandona. La orden está completa de todos modos. La causa habitual es una llave de comprobantes
+sin XLM. `/agentpos/health` muestra la cuenta en `agentFeedback`.
+
 ## Pago rechazado: PAYMENT_DECLINED
 
 El facilitador rechazó un pago firmado sin dar una razón documentada. En el Facilitator Service de

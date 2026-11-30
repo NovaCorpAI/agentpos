@@ -39,6 +39,11 @@ All public packages share one version. Dates are the day the tag was pushed.
 - Store, fix: the retry loop finds orders waiting for the platform oldest first, in SQL. With
   more than 500 newer paid orders, an older stuck one dropped out of the retries and of
   `/health`.
+- Store: a background job that fails three times in a row raises `BACKGROUND_JOB_FAILING`, and
+  feedback that cannot be written raises `FEEDBACK_NOT_WRITTEN`. They were log lines only.
+  `/health` reports the feedback queue.
+- Store, fix: the alert webhook is tried three times, and an answer that is not 2xx counts as a
+  failure. One lost request used to lose the alert.
 
 ## 0.1.9 (2026-11-30)
 

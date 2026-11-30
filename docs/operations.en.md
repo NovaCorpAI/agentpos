@@ -179,6 +179,21 @@ second hash, and `DUPLICATE_PAYMENT` (critical) tells you to refund it:
 1. Open `details.secondTxHash` in the explorer and confirm the amount and the payer.
 2. Refund that second payment to the buyer.
 
+## A background job keeps failing: BACKGROUND_JOB_FAILING
+
+The store runs four jobs on timers: the retry of paid orders that have no platform order yet, the
+order status sweep, the expiry of approvals and, with extra networks, reconciliation. One failure
+is a log line. Three in a row raise `BACKGROUND_JOB_FAILING` (warning), once per streak, with the
+job and the error. Fix the cause named in `details.error`; the job keeps running on its timer, so
+nothing needs a restart.
+
+The alert webhook itself is tried three times, and an answer that is not 2xx counts as a failure.
+
+`FEEDBACK_NOT_WRITTEN` (warning) is the same idea for the feedback a store writes to Stellar 8004:
+it arrives on the third failed attempt for an order, and again if the record is given up. The
+order is complete either way. The usual cause is a receipt key with no XLM. `/agentpos/health`
+shows the count under `agentFeedback`.
+
 ## Payment declined: PAYMENT_DECLINED
 
 The facilitator refused a signed payment without a documented reason. On Circle's Facilitator

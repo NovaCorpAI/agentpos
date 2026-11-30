@@ -213,16 +213,81 @@ export function buildAlertSink(
   return async (event: AlertEvent) => {
     logger.error("alert", { ...event });
     if (!webhookUrl) return;
-    await fetchImpl(webhookUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ source: "agentpos", ...event }),
-      signal: AbortSignal.timeout(10_000),
-    }).catch((err: unknown) =>
-      logger.warn("alert.webhook_failed", {
-        error: err instanceof Error ? err.message : String(err),
-      }),
-    );
+    // An alert that is lost is an alert that never happened: a critical one about money must
+    // not depend on one request going through. Three tries, and an answer that is not 2xx
+    // counts as a failure.
+    let lastError = "";
+    for (let attempt = 1; attempt <= ALERT_WEBHOOK_ATTEMPTS; attempt += 1) {
+      try {
+        const response = await fetchImpl(webhookUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ source: "agentpos", ...event }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (response.ok) return;
+        lastError = `the webhook answered ${response.status}`;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+      if (attempt < ALERT_WEBHOOK_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, alertRetryDelayMs(attempt)));
+      }
+    }
+    logger.error("alert.webhook_failed", {
+      code: event.code,
+      severity: event.severity,
+      attempts: ALERT_WEBHOOK_ATTEMPTS,
+      error: lastError,
+    });
+  };
+}
+
+const ALERT_WEBHOOK_ATTEMPTS = 3;
+/** Tests shorten it; in production the tries are 1 and 3 seconds apart. */
+export const alertRetry = { baseMs: 1_000 };
+const alertRetryDelayMs = (attempt: number): number => alertRetry.baseMs * (2 * attempt - 1);
+
+/** After this many failures in a row a background job stops being a log line. */
+export const BACKGROUND_FAILURES_BEFORE_ALERT = 3;
+
+/**
+ * Wraps a background job so that failing again and again reaches a person. One failure is a
+ * log line, as before. The third in a row raises `BACKGROUND_JOB_FAILING`, once; when the job
+ * works again the count starts over.
+ */
+export function watchedJob(
+  name: string,
+  job: () => unknown,
+  logger: Logger,
+  alert: AlertSink,
+): () => Promise<void> {
+  let failures = 0;
+  let alerted = false;
+  return async () => {
+    try {
+      await job();
+      failures = 0;
+      alerted = false;
+    } catch (err) {
+      failures += 1;
+      const error = err instanceof Error ? err.message : String(err);
+      logger.error(`${name}_failed`, { error, failuresInARow: failures });
+      if (failures >= BACKGROUND_FAILURES_BEFORE_ALERT && !alerted) {
+        alerted = true;
+        try {
+          await alert({
+            severity: "warning",
+            code: "BACKGROUND_JOB_FAILING",
+            message: `The background job '${name}' failed ${failures} times in a row`,
+            details: { job: name, failuresInARow: failures, error },
+            at: new Date().toISOString(),
+          });
+        } catch {
+          // The sink logs its own failures.
+        }
+      }
+    }
   };
 }
 
@@ -303,45 +368,37 @@ export async function createAgentPOS(options: CreateAgentPOSOptions = {}): Promi
     serve(port = 8402, hostname = "0.0.0.0") {
       return new Promise((resolvePort) => {
         const server = honoServe({ fetch: built.app.fetch, port, hostname }, (info) => {
+          const retryJob = watchedJob("retry.loop", retryPending, logger, alert);
+          // Silence never approves: expire overdue requests even with no traffic (M2).
+          const approvalJob = watchedJob(
+            "approval.sweep",
+            () => approvals?.expirePending(),
+            logger,
+            alert,
+          );
           const timer = setInterval(() => {
-            retryPending().catch((err: unknown) =>
-              logger.error("retry.loop_failed", {
-                error: err instanceof Error ? err.message : String(err),
-              }),
-            );
-            // Silence never approves: expire overdue requests even with no traffic (M2).
-            try {
-              approvals?.expirePending();
-            } catch (err) {
-              logger.error("approval.sweep_failed", {
-                error: err instanceof Error ? err.message : String(err),
-              });
-            }
+            void retryJob();
+            void approvalJob();
           }, options.retryIntervalMs ?? 30_000);
           timer.unref();
           // Lifecycle sweep on its own (slower) clock: it talks to the merchant's platform.
+          const lifecycleJob = watchedJob("order.sweep", sweepOrderLifecycle, logger, alert);
           const lifecycleTimer = setInterval(
-            () => {
-              sweepOrderLifecycle().catch((err: unknown) =>
-                logger.error("order.sweep_failed", {
-                  error: err instanceof Error ? err.message : String(err),
-                }),
-              );
-            },
+            () => void lifecycleJob(),
             options.statusSyncIntervalMs ?? 5 * 60_000,
           );
           lifecycleTimer.unref();
           // Reconciliation of extra networks (D3): reads the chain, so on its own clock too.
           const { reconciler } = built;
           if (reconciler) {
+            const reconcileJob = watchedJob(
+              "reconcile.loop",
+              () => reconciler.run(),
+              logger,
+              alert,
+            );
             const reconcileTimer = setInterval(
-              () => {
-                reconciler.run().catch((err: unknown) =>
-                  logger.error("reconcile.loop_failed", {
-                    error: err instanceof Error ? err.message : String(err),
-                  }),
-                );
-              },
+              () => void reconcileJob(),
               options.reconcileIntervalMs ?? 5 * 60_000,
             );
             reconcileTimer.unref();

@@ -49,6 +49,8 @@ export interface AlertEvent {
     | "RETRY_LOOP_STALLED"
     | "PAYMENT_WITHOUT_ORDER"
     | "DUPLICATE_PAYMENT"
+    | "BACKGROUND_JOB_FAILING"
+    | "FEEDBACK_NOT_WRITTEN"
     | "PAYMENT_DECLINED";
   message: string;
   details: Record<string, unknown>;
