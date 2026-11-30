@@ -55,6 +55,27 @@ that fails at run time, in the payment path. We avoided exactly this in release 
 Our reading: A works now and B is worth an hour of checking before the identity work
 starts, because it removes a 0.0.x dependency from the picture. C is not a plan.
 
+## What happened next (2026-11-30)
+
+Option B was checked and adopted. The calls AgentPOS needs are ordinary contract calls, and
+they work through Soroban RPC with the SDK the rest of AgentPOS already uses (16.4.1): register,
+read an agent and its owner, write feedback, read a summary, walk an author's feedback. The
+result is [`@agentpos/stellar8004`](../../packages/stellar8004), which exchanges only plain data
+and does not depend on the vendor SDK. Its probe (`pnpm --filter @agentpos/stellar8004
+probe:testnet`) runs every call against the live testnet registries.
+
+Two things from the "not covered" list are now measured. Fees on testnet, as charged:
+0.175 XLM to register, 0.161 XLM for the first feedback an author writes about an agent, and
+0.065 XLM for a later one. And how a store decides whom to trust: the store's policy names the
+feedback authors it trusts (`policy.agentRegistry.trustedReviewers`).
+
+One thing we learned that the spike could not show: the registry takes the feedback hash as an
+argument and does not keep it in its state. So AgentPOS stores put the payment's transaction
+hash in `tag2`, which is kept, and a verifier reads the receipt hash from the transaction that
+wrote the feedback.
+
+This spike stays as the record of the first test, with the vendor SDK.
+
 ## Not covered
 
 - Mainnet. The spike is testnet only.
@@ -68,4 +89,5 @@ starts, because it removes a 0.0.x dependency from the picture. C is not a plan.
 cd spikes/stellar8004 && npm install && npm run spike
 ```
 
-It prints the agent ID, both transaction hashes and the summary. CI runs it on `main`.
+It prints the agent ID, both transaction hashes and the summary. CI no longer runs it: the
+package's own probe took its place.
