@@ -178,11 +178,16 @@ export async function runDemoPurchase(options: DemoOptions): Promise<DemoResult>
   });
 
   // 3. Quote. Free, reserves nothing, and returns the exact terms the 402 will demand.
-  const cart = await client.createCart(
-    [{ itemId: item.id, quantity, ...(options.note !== undefined ? { note: options.note } : {}) }],
-    options.buyer,
-    options.shipping,
-  );
+  // A run that is going to pay asks for the quote as the buyer itself, so a profile registered
+  // in Stellar 8004 signs the request and names its agent. An anonymous quote would buy just
+  // the same, and leave no reputation record behind.
+  const lines = [
+    { itemId: item.id, quantity, ...(options.note !== undefined ? { note: options.note } : {}) },
+  ];
+  const cart =
+    options.buyerService && !options.dryRun
+      ? await options.buyerService.createCart(origin, lines, options.buyer, options.shipping)
+      : await client.createCart(lines, options.buyer, options.shipping);
   result.cart = cart;
   emit({
     step: "quote",
