@@ -30,7 +30,7 @@ import { createAgentPOS, buildConnector } from "./index.js";
 import { SITE_CONFIG_FILE, coreConfigFromEnv, loadSiteConfig, secretsFromEnv } from "./config.js";
 import type { SiteConfigInput } from "./config.js";
 import { generateAndStoreKeypair } from "./keys.js";
-import { CatalogService } from "./catalog.js";
+import { CatalogService, confirmFromPrices } from "./catalog.js";
 import {
   PROXY_LABELS,
   PROXY_TARGETS,
@@ -236,7 +236,11 @@ program
   .command("confirm")
   .description("Review each draft item and set its price (you decide, every time)")
   .option("--all", "accept every draft that has a suggested price, non-interactively")
-  .action(async (opts: { all?: boolean }) => {
+  .option(
+    "--prices <file>",
+    "confirm only the items in a JSON file of USDC prices the merchant approved, e.g. {\"sku-or-id\": \"4.5\"}",
+  )
+  .action(async (opts: { all?: boolean; prices?: string }) => {
     const cwd = program.opts<{ cwd: string }>().cwd;
     loadDotEnv(cwd);
     try {
@@ -249,7 +253,19 @@ program
         return;
       }
       let confirmed = 0;
-      if (opts.all) {
+      if (opts.prices) {
+        const result = confirmFromPrices(
+          catalog,
+          drafts,
+          JSON.parse(readFileSync(resolve(cwd, opts.prices), "utf8")) as unknown,
+        );
+        confirmed = result.confirmed.length;
+        for (const line of result.confirmed) console.log(pc.green(`ok   ${line}`));
+        for (const key of result.unknown) {
+          console.log(pc.yellow(`skip ${key}: no draft has that id, product id or SKU`));
+        }
+        if (result.unknown.length > 0) process.exitCode = 1;
+      } else if (opts.all) {
         for (const d of drafts) {
           if (d.priceUsdcSuggested === undefined) {
             console.log(

@@ -329,6 +329,24 @@ describe("BuyerService", () => {
     expect((log.result.structuredContent.entries as unknown[]).length).toBe(1);
   });
 
+  it("takes a mainnet profile's RPC from the environment, and refuses to start without one", () => {
+    const mainnet = { ...profile, network: "mainnet" as const };
+    const before = process.env.AGENTPOS_RPC_URL;
+    try {
+      delete process.env.AGENTPOS_RPC_URL;
+      expect(() => new BuyerService({ profile: mainnet, fetchImpl, spendingLog: spending })).toThrow(
+        expect.objectContaining({ code: "RPC_URL_REQUIRED" }),
+      );
+      process.env.AGENTPOS_RPC_URL = "https://rpc.example";
+      expect(
+        () => new BuyerService({ profile: mainnet, fetchImpl, spendingLog: spending }),
+      ).not.toThrow();
+    } finally {
+      if (before === undefined) delete process.env.AGENTPOS_RPC_URL;
+      else process.env.AGENTPOS_RPC_URL = before;
+    }
+  });
+
   it("does not leak the wallet when locked", () => {
     const locked = new BuyerService({ profile, fetchImpl, spendingLog: spending, core });
     expect(() => (locked as unknown as { signer: () => unknown }).signer()).toThrowError(

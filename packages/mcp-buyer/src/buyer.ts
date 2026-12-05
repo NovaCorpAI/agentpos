@@ -178,6 +178,9 @@ export class BuyerService {
       resolveConfig({
         network: deps.profile.network,
         allowMainnet: deps.profile.network === "mainnet",
+        // Mainnet has no default RPC (the SDK ships none), so a mainnet profile needs one from
+        // the environment. Without this line it could not be used from the CLI at all.
+        ...(process.env.AGENTPOS_RPC_URL ? { rpcUrl: process.env.AGENTPOS_RPC_URL } : {}),
       });
     this.spending = deps.spendingLog ?? SpendingLog.forProfile(deps.profile.name);
     this.fetchImpl = deps.fetchImpl ?? globalThis.fetch;

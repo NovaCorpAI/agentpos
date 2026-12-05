@@ -22,12 +22,20 @@ export const siteConfigSchema = z.object({
   displayName: z.string().min(1),
   /** Stellar address that receives payments (the merchant's own wallet). */
   payTo: stellarAddress,
-  platform: z.enum(["woocommerce", "generic", "none"]).default("none"),
+  platform: z.enum(["woocommerce", "impulsa", "generic", "none"]).default("none"),
   woocommerce: z
     .object({
       baseUrl: z.url(),
       /** Local demo stores only. */
       allowInsecureHttp: z.boolean().default(false),
+    })
+    .optional(),
+  /** A store on Impulsa (impulsaapp.cl): catalog and orders go through the platform's API. */
+  impulsa: z
+    .object({
+      baseUrl: z.url().default("https://impulsaapp.cl"),
+      /** The store's slug, as in its public URL. */
+      slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,80}$/),
     })
     .optional(),
   /**
@@ -171,6 +179,8 @@ export type SiteConfig = z.output<typeof siteConfigSchema>;
 export interface SiteSecrets {
   wooConsumerKey: string | undefined;
   wooConsumerSecret: string | undefined;
+  /** Shared secret of Impulsa's endpoint that records a paid sale (platform: impulsa). */
+  impulsaBridgeSecret?: string | undefined;
   /** Optional URL that receives critical alerts as JSON POSTs (G1 operations). */
   alertWebhookUrl: string | undefined;
   /** Shared secret the merchant signs approvals with (M2). Without it, resolutions are refused. */
@@ -208,6 +218,11 @@ export function parseSiteConfig(input: unknown): SiteConfig {
         hint: `Add "woocommerce": { "baseUrl": "https://your-store" } to ${SITE_CONFIG_FILE}.`,
       },
     );
+  }
+  if (parsed.data.platform === "impulsa" && !parsed.data.impulsa) {
+    throw new AgentPOSError("CONFIG_INVALID", "platform is impulsa but impulsa.slug is missing", {
+      hint: `Add "impulsa": { "slug": "your-store" } to ${SITE_CONFIG_FILE}.`,
+    });
   }
   const rules = parsed.data.policy.agentRegistry;
   if (
@@ -249,6 +264,7 @@ export function secretsFromEnv(env: Record<string, string | undefined> = process
   return {
     wooConsumerKey: env.AGENTPOS_WOO_CONSUMER_KEY,
     wooConsumerSecret: env.AGENTPOS_WOO_CONSUMER_SECRET,
+    impulsaBridgeSecret: env.AGENTPOS_IMPULSA_BRIDGE_SECRET,
     alertWebhookUrl: env.AGENTPOS_ALERT_WEBHOOK,
     approvalSecret: env.AGENTPOS_APPROVAL_SECRET,
     approvalWebhookSecret: env.AGENTPOS_APPROVAL_WEBHOOK_SECRET,
