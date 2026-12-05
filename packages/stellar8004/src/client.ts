@@ -65,7 +65,24 @@ export interface Stellar8004Options {
   /** How long to wait for a sent transaction: attempts times interval. Default 60 x 1 s. */
   pollAttempts?: number | undefined;
   pollIntervalMs?: number | undefined;
+  /**
+   * Inclusion fee of a write, in stroops. By default it follows the network: the 99th
+   * percentile of recent Soroban inclusion fees, never under {@link MIN_INCLUSION_FEE} and
+   * never over `maxInclusionFee`.
+   */
+  inclusionFee?: number | undefined;
+  /** Ceiling of the inclusion fee, in stroops. Default {@link MAX_INCLUSION_FEE}. */
+  maxInclusionFee?: number | undefined;
 }
+
+/**
+ * The network's base fee is not enough for a contract call on mainnet: when recent calls bid
+ * more (seen on 2026-12-05: median 200 stroops against a base of 100), a transaction at the
+ * base fee is accepted by the RPC and never included, and it expires. Writes bid what the
+ * network is asking, inside these bounds: 0.0001 XLM at least, 0.01 XLM at most.
+ */
+export const MIN_INCLUSION_FEE = 1_000;
+export const MAX_INCLUSION_FEE = 100_000;
 
 export interface AgentRecord {
   agentId: number;
@@ -238,6 +255,8 @@ export class Stellar8004 {
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly pollAttempts: number;
   private readonly pollIntervalMs: number;
+  private readonly fixedInclusionFee: number | undefined;
+  private readonly maxInclusionFee: number;
 
   constructor(options: Stellar8004Options) {
     this.profile = networkProfile(options.network);
@@ -246,6 +265,8 @@ export class Stellar8004 {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.pollAttempts = options.pollAttempts ?? 60;
     this.pollIntervalMs = options.pollIntervalMs ?? 1000;
+    this.fixedInclusionFee = options.inclusionFee;
+    this.maxInclusionFee = options.maxInclusionFee ?? MAX_INCLUSION_FEE;
     if (options.server) {
       this.server = options.server;
     } else {
@@ -588,14 +609,28 @@ export class Stellar8004 {
     );
   }
 
+  /** What a write bids to be included: what the network asks, inside the configured bounds. */
+  private async inclusionFee(): Promise<string> {
+    if (this.fixedInclusionFee !== undefined) return String(this.fixedInclusionFee);
+    let asked = MIN_INCLUSION_FEE;
+    try {
+      const stats = await this.server.getFeeStats();
+      asked = Math.max(asked, Number(stats.sorobanInclusionFee.p99) || 0);
+    } catch {
+      // An RPC without fee stats: bid the floor, which is ten times the base fee.
+    }
+    return String(Math.min(asked, Math.max(this.maxInclusionFee, MIN_INCLUSION_FEE)));
+  }
+
   private async simulate(
     source: Account,
     registry: RegistryName,
     method: string,
     args: xdr.ScVal[],
+    fee: string = BASE_FEE,
   ) {
     const tx = new TransactionBuilder(source, {
-      fee: BASE_FEE,
+      fee,
       networkPassphrase: this.profile.networkPassphrase,
     })
       .addOperation(new Contract(this.registries[registry]).call(method, ...args))
@@ -667,7 +702,13 @@ export class Stellar8004 {
         { cause: error },
       );
     }
-    const { tx, simulation } = await this.simulate(source, registry, method, args);
+    const { tx, simulation } = await this.simulate(
+      source,
+      registry,
+      method,
+      args,
+      await this.inclusionFee(),
+    );
     const prepared = rpc.assembleTransaction(tx, simulation).build();
     const signedXdr = await signer.signTransaction(
       prepared.toXDR(),

@@ -1,5 +1,7 @@
 export {
+  MAX_INCLUSION_FEE,
   MAX_TAG_LENGTH,
+  MIN_INCLUSION_FEE,
   MAX_URI_LENGTH,
   Stellar8004,
   decodeFeedbackCall,

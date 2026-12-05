@@ -14,6 +14,8 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   ORDER_FEEDBACK_TAG,
+  MAX_INCLUSION_FEE,
+  MIN_INCLUSION_FEE,
   Stellar8004,
   Stellar8004Error,
   buildAgentProfile,
@@ -202,8 +204,21 @@ class FakeRpc {
     }
   };
 
+  /** What the network is asking for inclusion; undefined makes the RPC fail the call. */
+  feeP99: string | undefined = "100";
+  lastInclusionFee = 0;
+
+  getFeeStats = () =>
+    this.feeP99 === undefined
+      ? Promise.reject(new Error("method not found"))
+      : Promise.resolve({
+          sorobanInclusionFee: { p99: this.feeP99 },
+        } as unknown as rpc.Api.GetFeeStatsResponse);
+
   sendTransaction = (tx: Transaction | FeeBumpTransaction) => {
     this.sends += 1;
+    // The fake's simulation carries no resource fee, so the whole fee is the inclusion bid.
+    this.lastInclusionFee = Number((tx as Transaction).fee);
     const hash = tx.hash().toString("hex");
     if (this.dropNext) {
       this.dropNext = false;
@@ -260,6 +275,26 @@ describe("identity registry", () => {
     });
     expect(await registry.controls(owner.publicKey(), agentId)).toBe(true);
     expect(await registry.controls(store.publicKey(), agentId)).toBe(false);
+  });
+
+  it("bids what the network asks to be included, inside a floor and a ceiling", async () => {
+    const { fake, registry, owner } = setup();
+    const uri = profileToDataUri(buildAgentProfile({ name: "Test buyer" }));
+    const register = () => registry.register(keypairSigner(owner.secret()), uri);
+    // A quiet network: never the bare base fee, which mainnet accepts and then never includes.
+    await register();
+    expect(fake.lastInclusionFee).toBe(MIN_INCLUSION_FEE);
+    fake.feeP99 = "4321";
+    await register();
+    expect(fake.lastInclusionFee).toBe(4321);
+    // A spike does not empty the account that pays.
+    fake.feeP99 = "5000000";
+    await register();
+    expect(fake.lastInclusionFee).toBe(MAX_INCLUSION_FEE);
+    // An RPC without fee stats still gets a write through.
+    fake.feeP99 = undefined;
+    await register();
+    expect(fake.lastInclusionFee).toBe(MIN_INCLUSION_FEE);
   });
 
   it("answers undefined for an agent that is not registered", async () => {
