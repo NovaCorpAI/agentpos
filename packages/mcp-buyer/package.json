@@ -43,7 +43,8 @@
     "test": "vitest run",
     "lint": "eslint src bin scripts",
     "dev": "tsx src/cli.ts serve",
-    "e2e:testnet": "tsx scripts/e2e-testnet.ts"
+    "e2e:testnet": "tsx scripts/e2e-testnet.ts",
+    "e2e:impulsa": "tsx scripts/e2e-impulsa.ts"
   },
   "dependencies": {
     "@agentpos/core": "workspace:^",
