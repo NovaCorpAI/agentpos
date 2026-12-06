@@ -1,0 +1,26 @@
+# AgentPOS for stores on Impulsa: one sidecar per store, each with its own data dir, wallet and
+# receipt key. Shared env (network, RPC, facilitator, bridge secret) in impulsa.env.
+#   docker compose -f /root/.agentpos/impulsa/docker-compose.yml up -d
+x-store: &store
+  image: agentpos-sidecar:impulsa
+  restart: unless-stopped
+  env_file: /root/.agentpos/impulsa/impulsa.env
+  expose: ["8402"]
+  networks: [edge]
+
+services:
+  impulsa-tecnova:
+    <<: *store
+    volumes: ["/root/.agentpos/impulsa/tecnova:/data"]
+
+  impulsa-dulcenova:
+    <<: *store
+    volumes: ["/root/.agentpos/impulsa/dulcenova:/data"]
+
+  impulsa-opticorp:
+    <<: *store
+    volumes: ["/root/.agentpos/impulsa/opticorp:/data"]
+
+networks:
+  edge:
+    external: true
