@@ -1,5 +1,5 @@
 import type { CatalogItem, CatalogItemDraft, UsdcMinor } from "@agentpos/core";
-import { AgentPOSError, MIN_PRICE_USDC, compareUsdc, usdc } from "@agentpos/core";
+import { AgentPOSError, MIN_PRICE_USDC, compareUsdc, formatUsdc, usdc } from "@agentpos/core";
 import type { SiteStorage } from "./storage.js";
 
 /**
@@ -396,4 +396,43 @@ export class CatalogService {
   unpublish(id: string): void {
     this.storage.setItemStatus(id, "confirmed");
   }
+}
+
+/**
+ * Confirms the drafts named in a price list the merchant approved: `{ "<key>": "<USDC>" }`,
+ * where the key is the draft's id, its platform product id or its SKU. Only listed items are
+ * confirmed, at exactly the listed price (guardrail 5: a person decides every price). A key
+ * that matches no draft is reported, never guessed.
+ */
+export function confirmFromPrices(
+  catalog: CatalogService,
+  drafts: CatalogItemDraft[],
+  prices: unknown,
+): { confirmed: string[]; unknown: string[] } {
+  if (!prices || typeof prices !== "object" || Array.isArray(prices)) {
+    throw new AgentPOSError("CONFIG_INVALID", "The price file is not a JSON object", {
+      hint: 'Use { "<item id, product id or SKU>": "<price in USDC>" }.',
+    });
+  }
+  const confirmed: string[] = [];
+  const unknown: string[] = [];
+  for (const [key, value] of Object.entries(prices as Record<string, unknown>)) {
+    if (typeof value !== "string" && typeof value !== "number") {
+      throw new AgentPOSError("INVALID_AMOUNT", `The price of ${key} is not a number`, {
+        hint: 'Write prices as decimal strings, e.g. "4.5".',
+        details: { key },
+      });
+    }
+    const matches = drafts.filter(
+      (d) => d.id === key || d.externalId === key || d.attributes.sku === key,
+    );
+    if (matches.length !== 1) {
+      unknown.push(key);
+      continue;
+    }
+    const draft = matches[0] as CatalogItemDraft;
+    const item = catalog.confirm(draft, usdc(String(value)));
+    confirmed.push(`${item.id}  ${item.title}  ${formatUsdc(item.priceUsdc as UsdcMinor)} USDC`);
+  }
+  return { confirmed, unknown };
 }

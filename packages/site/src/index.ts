@@ -7,7 +7,7 @@
  *   // or mount: app.all("/agentpos/*", (req) => gate.fetch(req)) with a fetch-compatible framework
  */
 import { serve as honoServe } from "@hono/node-server";
-import { GenericConnector, WooCommerceConnector } from "@agentpos/connectors";
+import { GenericConnector, ImpulsaConnector, WooCommerceConnector } from "@agentpos/connectors";
 import type { GenericConnectorHooks } from "@agentpos/connectors";
 import type { CoreConfig, FacilitatorClient, Logger, OrderConnector } from "@agentpos/core";
 import { AgentPOSError, createLogger } from "@agentpos/core";
@@ -160,6 +160,17 @@ export function buildConnector(
       consumerKey: secrets.wooConsumerKey,
       consumerSecret: secrets.wooConsumerSecret,
       allowInsecureHttp: woo.allowInsecureHttp,
+    });
+  }
+  if (site.platform === "impulsa") {
+    const impulsa = site.impulsa as NonNullable<SiteConfig["impulsa"]>;
+    // Reading the catalog needs no secret, so `scan` and `confirm` work before the store's
+    // owner has been given one. Recording a sale without it fails with CONFIG_INVALID.
+    return new ImpulsaConnector({
+      baseUrl: impulsa.baseUrl,
+      slug: impulsa.slug,
+      bridgeSecret: secrets.impulsaBridgeSecret,
+      agentName: "AgentPOS",
     });
   }
   if (site.platform === "generic") {

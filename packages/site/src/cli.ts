@@ -30,7 +30,7 @@ import { createAgentPOS, buildConnector } from "./index.js";
 import { SITE_CONFIG_FILE, coreConfigFromEnv, loadSiteConfig, secretsFromEnv } from "./config.js";
 import type { SiteConfigInput } from "./config.js";
 import { generateAndStoreKeypair } from "./keys.js";
-import { CatalogService } from "./catalog.js";
+import { CatalogService, confirmFromPrices } from "./catalog.js";
 import {
   PROXY_LABELS,
   PROXY_TARGETS,
@@ -41,8 +41,10 @@ import {
 import type { ProxyTarget } from "./proxy.js";
 import { loadEvidence, verifyEvidence } from "./receipt-verify.js";
 import type { EvidenceReport } from "./receipt-verify.js";
-import { RECEIPT_KEY_FILE } from "./receipt-key.js";
+import { RECEIPT_KEY_FILE, loadOrCreateReceiptSigner } from "./receipt-key.js";
 import { SiteStorage } from "./storage.js";
+import { createWalletLink, readWalletLink, verifyWalletLink } from "./wallet-link.js";
+import type { WalletLink } from "./wallet-link.js";
 
 function loadDotEnv(cwd: string): void {
   const file = resolve(cwd, ".env");
@@ -236,7 +238,11 @@ program
   .command("confirm")
   .description("Review each draft item and set its price (you decide, every time)")
   .option("--all", "accept every draft that has a suggested price, non-interactively")
-  .action(async (opts: { all?: boolean }) => {
+  .option(
+    "--prices <file>",
+    "confirm only the items in a JSON file of USDC prices the merchant approved, e.g. {\"sku-or-id\": \"4.5\"}",
+  )
+  .action(async (opts: { all?: boolean; prices?: string }) => {
     const cwd = program.opts<{ cwd: string }>().cwd;
     loadDotEnv(cwd);
     try {
@@ -249,7 +255,19 @@ program
         return;
       }
       let confirmed = 0;
-      if (opts.all) {
+      if (opts.prices) {
+        const result = confirmFromPrices(
+          catalog,
+          drafts,
+          JSON.parse(readFileSync(resolve(cwd, opts.prices), "utf8")) as unknown,
+        );
+        confirmed = result.confirmed.length;
+        for (const line of result.confirmed) console.log(pc.green(`ok   ${line}`));
+        for (const key of result.unknown) {
+          console.log(pc.yellow(`skip ${key}: no draft has that id, product id or SKU`));
+        }
+        if (result.unknown.length > 0) process.exitCode = 1;
+      } else if (opts.all) {
         for (const d of drafts) {
           if (d.priceUsdcSuggested === undefined) {
             console.log(
@@ -773,6 +791,68 @@ program
       }
     },
   );
+
+// ---------------------------------------------------------------------------
+program
+  .command("wallet")
+  .description("Prove that the store's wallet is the merchant's, with a transaction they sign")
+  .argument("[action]", "link | verify | show", "show")
+  .action(async (action: string) => {
+    const cwd = program.opts<{ cwd: string }>().cwd;
+    loadDotEnv(cwd);
+    try {
+      const site = loadSiteConfig(cwd);
+      const core = coreConfigFromEnv();
+      const dataDir = resolve(cwd, site.dataDir);
+      const explorer = core.network === "mainnet" ? "public" : "testnet";
+      const describe = (link: WalletLink): void => {
+        if (link.proof) {
+          console.log(pc.green(`LINKED  ${link.address} on ${link.network}`));
+          console.log(`  proof  https://stellar.expert/explorer/${explorer}/tx/${link.proof.txHash}`);
+          console.log(pc.dim(`  signed ${link.proof.signedAt}, code ${link.memo}`));
+          return;
+        }
+        const receiptKey = loadOrCreateReceiptSigner(dataDir).publicKey;
+        console.log(pc.yellow(`PENDING ${link.address} on ${link.network}`));
+        console.log(`
+From that wallet, send any payment with this text memo:
+
+  ${pc.bold(link.memo)}
+`);
+        console.log(
+          `Any amount to any address works. A useful one: 2 XLM to this store's receipt key,
+which pays for the feedback it writes:
+
+  ${receiptKey}
+`,
+        );
+        console.log(pc.dim(`The code is valid until ${link.expiresAt}. Then: npx agentpos wallet verify`));
+      };
+      if (action === "link") {
+        describe(createWalletLink({ dataDir, address: site.payTo, network: core.caip2 }));
+      } else if (action === "verify") {
+        const link = await verifyWalletLink({
+          dataDir,
+          horizonUrl: core.horizonUrl,
+          address: site.payTo,
+          network: core.caip2,
+        });
+        describe(link);
+        if (!link.proof) process.exitCode = 1;
+      } else if (action === "show") {
+        const link = readWalletLink(dataDir);
+        if (!link || link.address !== site.payTo || link.network !== core.caip2) {
+          console.log(`${site.payTo} is not linked yet. Run: npx agentpos wallet link`);
+        } else describe(link);
+      } else {
+        throw new AgentPOSError("CONFIG_INVALID", `Unknown action '${action}'`, {
+          hint: "Use link, verify or show.",
+        });
+      }
+    } catch (err) {
+      die(err);
+    }
+  });
 
 // ---------------------------------------------------------------------------
 program

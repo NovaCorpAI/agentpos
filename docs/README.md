@@ -8,6 +8,8 @@ drafts in `specs/`.
 | Guide                                                                            | EN                                                     | ES                                                     |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
 | **Merchant quickstart** (WooCommerce, zero to selling to agents in under 30 min) | [quickstart-merchant.en.md](quickstart-merchant.en.md) | [quickstart-merchant.es.md](quickstart-merchant.es.md) |
+| **A store on Impulsa** (catalog from the platform, price list, wallet proof, mainnet notes) | [impulsa.en.md](impulsa.en.md) | [impulsa.es.md](impulsa.es.md) |
+| **Reviewer guide** (three mainnet sales checked from a terminal, then the whole flow on testnet) | [reviewer-guide.en.md](reviewer-guide.en.md) | [reviewer-guide.es.md](reviewer-guide.es.md) |
 | **Buyer quickstart** (mandate, funding, MCP client, WhatsApp, signing bridge)    | [quickstart-buyer.en.md](quickstart-buyer.en.md)       | [quickstart-buyer.es.md](quickstart-buyer.es.md)       |
 | **Operations** (dashboard, reconciliation, holds, failover, receipts)            | [operations.en.md](operations.en.md)                   | [operations.es.md](operations.es.md)                   |
 | **FAQ** (custody, pausing sales, taxes, what if we disappear)                    | [faq.en.md](faq.en.md)                                 | [faq.es.md](faq.es.md)                                 |

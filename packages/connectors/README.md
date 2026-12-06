@@ -14,6 +14,10 @@ Turns a settled on-chain payment into a real order in the merchant's system (SPE
   upcoming core feature, not part of the connector.
 - `GenericConnector`: pass `createOrder` (and optionally `listProducts`, `getAvailability`,
   `getOrderStatus`) for custom stacks.
+- `ImpulsaConnector`: a store on Impulsa (impulsaapp.cl). Reads the store's catalog from the
+  platform's public agent API and records the paid sale in the store's panel, idempotent by
+  transaction hash. Products with variants are left out for now. Set `platform: "impulsa"` in
+  `agentpos.config.json` to use it from the CLI (see `docs/impulsa.en.md`).
 - Shopify: Phase 2.
 
 Connectors never see private keys. `createOrder` is only ever called after the facilitator
