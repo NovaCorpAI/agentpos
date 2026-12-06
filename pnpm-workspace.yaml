@@ -17,6 +17,11 @@ minimumReleaseAgeExclude:
   - eslint@10.9.1
   - typescript-eslint@8.68.0
 overrides:
+  # Reported by pnpm audit --prod on 2026-12-06 (gate G1, check "audit").
+  # cross-spawn < 7.1.1 (via @modelcontextprotocol/sdk): command and argument injection on Windows.
+  cross-spawn: ">=7.1.1"
+  # ws < 8.23.0 (via @x402/hono): memory exhaustion through unbounded automatic pongs.
+  ws: ">=8.23.0"
   # qs (transitive via @modelcontextprotocol/sdk > express): GHSA-4mjr-xmp4-gh2g (< 6.16.0) and
   # GHSA-6pq8-jhm2-2vcw (<= 6.16.0, DoS in stringify with arrayFormat comma), patched in 6.16.1.
   qs: ">=6.16.1"
