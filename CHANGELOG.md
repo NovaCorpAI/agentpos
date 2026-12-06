@@ -2,6 +2,31 @@
 
 All public packages share one version. Dates are the day the tag was pushed.
 
+## 0.1.11 (2026-12-06)
+
+- Connectors: `ImpulsaConnector`, for a store on Impulsa (impulsaapp.cl). It reads the store's
+  catalog from the platform's public agent API and records the paid sale in the store's panel,
+  once per transaction hash. Products with variants are left out for now.
+- Store: `platform: "impulsa"` in `agentpos.config.json`, with `impulsa.slug`, builds that
+  connector from configuration (`AGENTPOS_IMPULSA_BRIDGE_SECRET` in the environment), so the CLI
+  and the sidecar image serve the store with no custom script. See `docs/impulsa.en.md`.
+- Store: `agentpos confirm --prices <file>` confirms exactly the items in a price list the
+  merchant approved, by item id, product id or SKU. A key that matches no draft, or more than
+  one, is reported and skipped.
+- Store: `agentpos wallet link | verify | show`. The merchant proves the wallet the store is
+  paid into is theirs with a transaction signed from it, carrying a one-time code in its memo.
+  AgentPOS reads the public record from Horizon: no key and no signature passes through it.
+- Stellar 8004, fix: a registry write bids the inclusion fee the network asks (the 99th
+  percentile of recent Soroban inclusion fees, between 1,000 and 100,000 stroops). At the base
+  fee, mainnet accepted the transaction and never included it, and it expired unconfirmed.
+- Buyer, fix: a mainnet profile takes its RPC from `AGENTPOS_RPC_URL`. Without it the buyer
+  could not start on mainnet from the CLI.
+- Buyer, fix: a paying `agentpos-buyer demo` asks for its quote as the registered agent. It
+  created its cart anonymously, so a profile registered in Stellar 8004 bought without its
+  identity and the store wrote no feedback.
+- Docs: `docs/reviewer-guide.en.md` and `.es.md`, three mainnet sales checked from receipt to
+  network with one command, then the whole purchase on testnet.
+
 ## 0.1.10 (2026-11-30)
 
 - Mandate account, testnet only: `keep-alive` pays the rent of the three contracts so the
