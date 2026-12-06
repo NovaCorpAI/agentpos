@@ -11,6 +11,12 @@ CK="${SEED_CK:-ck_agentposdemo0000000000000000000000000000}"
 CS="${SEED_CS:-cs_agentposdemo0000000000000000000000000000}"
 export AG_DEMO_CK="$CK" AG_DEMO_CS="$CS"
 
+# WP-CLI runs with PHP's 128 MB limit, and with WordPress 7.1 and WooCommerce 11.3 the first
+# command after activating WooCommerce no longer fits in it: the seed died there, before it
+# wrote the REST key, and every request to the store answered 401. Give it room.
+WP_BIN="$(command -v wp)"
+wp() { php -d memory_limit=512M "$WP_BIN" "$@"; }
+
 echo "[seed] waiting for WordPress files..."
 until [ -f /var/www/html/wp-config.php ]; do sleep 2; done
 echo "[seed] waiting for database..."
